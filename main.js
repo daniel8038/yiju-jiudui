@@ -1,5 +1,5 @@
 /// <reference path="./.dy/dy.d.ts" />
-// 一句就对：按互动内容容器规范（container.md）做的双场景 Canvas 2D 参考模板：
+// 遣词造句学英语：按互动内容容器规范（container.md）做的双场景 Canvas 2D 参考模板：
 //   - Feed 页（scenes/feed.js）和详情页（scenes/detail.js）是同一个互动内容实例，共用画布和计分
 //   - Feed 首屏上报后预加载详情分包，切到详情才读取关卡并挂载
 //   - 生命周期只用 dy.onLifecycleChange：注册时同步拿到当前场景，之后切页、切后台、回前台都走它；还没收到场景（null）时按 Feed 处理
@@ -9,6 +9,7 @@
 // 通过全局 dy 使用已接入的能力（接口见 .dy/dy.d.ts）；文字绘制在画布上，中文字体随包提供（fonts/）。
 
 import { createSentenceProgress } from './progress.js';
+import { unlockAudio, pauseAudio, resumeAudio } from './audio.js';
 import { createLayerCache } from './layer-cache.js';
 import { pointerToCanvasUV } from './pointer-coordinates.js';
 import { centeredBand, drawFittedText, isPointInteractive, placeCenteredHitbox, resolveSafeRegions, safeBox } from './safe-layout.js';
@@ -17,7 +18,7 @@ import { createScene as createFeedScene } from './scenes/feed.js';
 const ready = dy.deferFeedReady();
 const requestDetail = () => dy.enterDetail();
 
-const TITLE = '一句就对';
+const TITLE = '遣词造句学英语';
 const W = 720;
 const H = 1560;
 const MIN_HIT = 88;
@@ -182,12 +183,12 @@ function render() {
     active.render(ctx);
   } else {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = '#14181f';
+    ctx.fillStyle = '#10151d';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
   if (wanted !== 'detail' || activeName === wanted || !box) return;
   app.applyDesignTransform(ctx);
-  ctx.fillStyle = '#14181f';
+  ctx.fillStyle = '#10151d';
   ctx.fillRect(box.left, box.bottom - MIN_HIT, box.right - box.left, MIN_HIT);
   ctx.fillStyle = '#fff';
   ctx.textAlign = 'center';
@@ -290,6 +291,7 @@ let enteringDetail = false;
   canvas.addEventListener(type, function (e) {
     const point = pointerToDesign(e);
     if (paused || !point) return;
+    if (type === 'pointerdown') unlockAudio();
     if (loadFailed && wanted === 'detail' && box && type === 'pointerup' &&
         point.x >= box.left && point.x <= box.right && point.y >= box.bottom - MIN_HIT && point.y <= box.bottom) {
       loadFailed = false;
@@ -359,10 +361,12 @@ dy.onLifecycleChange(function (state) {
   paused = !state.visible;
   if (paused) {
     active?.cancelPress?.();
+    pauseAudio();
     if (frameId !== null) cancelAnimationFrame(frameId);
     frameId = null;
     return;
   }
+  resumeAudio();
   if (state.type === 'show') void store.start();
   switchScene(state.scene ?? 'feed');
   if (readyCalled && state.type === 'show') setTimeout(prefetchDetailIfFeed, 0);

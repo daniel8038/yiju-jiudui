@@ -67,13 +67,30 @@ export function createScene() {
         if (!app.isPointInteractive(p) || !lastLayout || game.state !== 'play') return;
         const slot = findHit(p, lastLayout.slotHits);
         const bank = findHit(p, lastLayout.bankHits);
-        if (slot) drag = { id: e.pointerId, kind: 'slot', chipId: slot.id, x: e.clientX, y: e.clientY, moved: false };
-        else if (bank) drag = { id: e.pointerId, kind: 'bank', chipId: bank.id, x: e.clientX, y: e.clientY, moved: false };
+        const hit = slot || bank;
+        if (hit) {
+          drag = {
+            id: e.pointerId,
+            kind: slot ? 'slot' : 'bank',
+            chipId: hit.id,
+            x: e.clientX,
+            y: e.clientY,
+            px: p.x,
+            py: p.y,
+            grabX: p.x - hit.x,
+            grabY: p.y - hit.y,
+            moved: false,
+            insertAt: 0,
+            overSlot: false,
+          };
+        }
         app.invalidate();
         return;
       }
       if (!drag || e.pointerId !== drag.id) return;
       if (type === 'pointermove') {
+        drag.px = p.x;
+        drag.py = p.y;
         if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 16) drag.moved = true;
         app.invalidate();
         return;
@@ -83,17 +100,13 @@ export function createScene() {
           if (drag.kind === 'retry' && hitRect(p, btn)) startRound(app.store);
           else if (drag.kind === 'bank') {
             if (!drag.moved) placeChip(drag.chipId);
-            else if (lastLayout && p.y < lastLayout.slotY + 120) {
-              const at = lastLayout.slotHits.findIndex(function (hit) { return p.x < hit.x + hit.w / 2; });
-              insertChip(drag.chipId, at < 0 ? game.slot.length : at);
-            } else placeChip(drag.chipId);
+            else if (drag.overSlot) insertChip(drag.chipId, drag.insertAt);
+            else placeChip(drag.chipId);
             app.vibrate();
           } else if (drag.kind === 'slot') {
             if (!drag.moved) removeChip(drag.chipId);
-            else if (lastLayout && p.y < lastLayout.slotY + 120) {
-              const at = lastLayout.slotHits.findIndex(function (hit) { return p.x < hit.x + hit.w / 2; });
-              insertChip(drag.chipId, at < 0 ? game.slot.length : at);
-            } else removeChip(drag.chipId);
+            else if (drag.overSlot) insertChip(drag.chipId, drag.insertAt);
+            else removeChip(drag.chipId);
             app.vibrate();
           }
         }
@@ -112,8 +125,13 @@ export function createScene() {
         lastLayout = null;
         drawOver(ctx, app, btn, drag?.kind === 'retry');
       } else {
-        lastLayout = layoutBoard(ctx, app, 48);
-        const pressedId = drag
+        lastLayout = layoutBoard(ctx, app, 48, drag && drag.moved ? drag : null);
+        if (drag && lastLayout.drag) {
+          if (drag.moved && drag.insertAt !== lastLayout.drag.insertAt) app.vibrate();
+          drag.insertAt = lastLayout.drag.insertAt;
+          drag.overSlot = lastLayout.drag.overSlot;
+        }
+        const pressedId = drag && !drag.moved
           ? (drag.kind === 'slot' ? 's' + drag.chipId : drag.kind === 'bank' ? 'b' + drag.chipId : '')
           : '';
         drawPlay(ctx, app, lastLayout, pressedId, '拖动词块排序，也可点选填入');

@@ -128,7 +128,7 @@ export function createScene() {
         lastLayout = null;
         drawOver(ctx, app, ui.retry, press?.hit === 'retry' && !press.moved);
       } else {
-        lastLayout = layoutBoard(ctx, app, ui.entry ? 150 : 40);
+        lastLayout = layoutBoard(ctx, app, ui.entry ? 168 : 40);
         const pressedId = press && !press.moved
           ? (press.hit.indexOf('slot:') === 0 ? 's' + press.hit.slice(5) : press.hit.indexOf('bank:') === 0 ? 'b' + press.hit.slice(5) : '')
           : '';
