@@ -405,8 +405,10 @@ let loadShown = 0;
 let holdDone = 0;
 const frogImg = new Image();
 const lilyImg = new Image();
+const pondImg = new Image();
 frogImg.src = 'assets/frog.png';
 lilyImg.src = 'assets/lily.png';
+pondImg.src = 'assets/frog-lily.png';
 
 function roundRect(c, x, y, w, h, r) {
   const rr = Math.min(r, w / 2, h / 2);
@@ -432,69 +434,113 @@ function stepLoading(dt) {
   return !bootDone || loadShown < 1 || holdDone > 0;
 }
 
+function loadingCopy() {
+  if (bootFailed) return '加载失败，点一下重试';
+  if (loadShown >= 1) return '可以开始了';
+  if (loadShown >= 0.72) return '马上就能点词块了';
+  if (loadShown >= 0.34) return '词块正在排好';
+  return '青蛙正在把句子搬过来';
+}
+
+function fitLoadingFont(text, maxWidth, start, min) {
+  let size = start;
+  ctx.font = size + 'px ' + font;
+  while (size > min && ctx.measureText(text).width > maxWidth) {
+    size -= 2;
+    ctx.font = size + 'px ' + font;
+  }
+  return size;
+}
+
 function drawLoading() {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = '#246864';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   app.applyDesignTransform(ctx);
-  const area = box || { left: 56, top: 240, right: 600, bottom: 1280 };
+  const area = box || { left: 56, top: 220, right: 600, bottom: 1280 };
   const cx = (area.left + area.right) / 2;
-  const midY = (area.top + area.bottom) / 2;
-  ctx.fillStyle = '#f4e4c4';
+  const maxText = area.right - area.left - 12;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = '54px ' + font;
-  ctx.fillText(TITLE, cx, midY - 210);
-  if (bootFailed) {
-    ctx.font = '28px ' + font;
-    ctx.fillStyle = '#d7efe6';
-    ctx.fillText('加载失败，点一下重试', cx, midY - 150);
+
+  const barW = Math.min(468, area.right - area.left - 28);
+  const barX = cx - barW / 2;
+  const barH = 54;
+  const frogW = 118;
+  const frogH = 100;
+  let heroW = 0;
+  let heroH = 0;
+  if (pondImg.complete && pondImg.naturalWidth) {
+    heroW = Math.min(430, area.right - area.left - 24);
+    heroH = heroW * (pondImg.naturalHeight / pondImg.naturalWidth);
+  }
+  const stackH = 124 + heroH + 34 + 32 + frogH + barH + 78;
+  const free = Math.max(0, area.bottom - area.top - stackH);
+  const titleY = area.top + 40 + free * 0.34;
+  ctx.fillStyle = '#f6e7c4';
+  fitLoadingFont(TITLE, maxText, 58, 40);
+  ctx.fillText(TITLE, cx, titleY);
+  ctx.fillStyle = '#d5efe6';
+  fitLoadingFont('把打散的单词，排回一句英语', maxText, 26, 20);
+  ctx.fillText('把打散的单词，排回一句英语', cx, titleY + 54);
+
+  const heroTop = titleY + 70;
+  if (heroH > 0) {
+    const maxHeroH = Math.max(120, area.bottom - 28 - (heroTop + 34 + 32 + frogH + barH + 78));
+    if (heroH > maxHeroH) {
+      heroH = maxHeroH;
+      heroW = heroH * (pondImg.naturalWidth / pondImg.naturalHeight);
+    }
+    ctx.drawImage(pondImg, cx - heroW / 2, heroTop, heroW, heroH);
   }
 
-  const barW = Math.min(420, area.right - area.left - 28);
-  const barX = cx - barW / 2;
-  const barY = midY + 36;
-  const barH = 40;
-  if (lilyImg.complete && lilyImg.naturalWidth) {
-    ctx.drawImage(lilyImg, barX - 18, barY + 34, 132, 86);
-    ctx.drawImage(lilyImg, barX + barW - 114, barY + 34, 132, 86);
-  }
-  ctx.fillStyle = '#143f3d';
-  roundRect(ctx, barX - 12, barY - 12, barW + 24, barH + 24, 32);
+  const statusY = heroTop + heroH + 34;
+  const barY = statusY + 32 + frogH - 34;
+  ctx.fillStyle = '#f6e7c4';
+  fitLoadingFont(loadingCopy(), maxText, 28, 22);
+  ctx.fillText(loadingCopy(), cx, statusY);
+
+  ctx.fillStyle = '#123836';
+  roundRect(ctx, barX - 12, barY - 12, barW + 24, barH + 24, 34);
   ctx.fill();
-  ctx.fillStyle = '#f7edd4';
-  roundRect(ctx, barX, barY, barW, barH, 20);
+  ctx.fillStyle = '#f7efd6';
+  roundRect(ctx, barX, barY, barW, barH, 27);
   ctx.fill();
   const fillW = barW * loadShown;
   if (fillW > 1) {
-    const shownW = Math.max(18, Math.min(barW, fillW));
-    ctx.fillStyle = '#e8b44a';
-    roundRect(ctx, barX, barY, shownW, barH, 20);
+    const shownW = Math.max(28, Math.min(barW, fillW));
+    ctx.fillStyle = '#e8b03d';
+    roundRect(ctx, barX, barY, shownW, barH, 27);
     ctx.fill();
-    if (shownW > 36) {
-      ctx.fillStyle = 'rgba(255, 248, 226, 0.55)';
-      roundRect(ctx, barX + 10, barY + 7, shownW - 20, 9, 4);
+    if (shownW > 48) {
+      ctx.fillStyle = 'rgba(255, 248, 224, 0.72)';
+      roundRect(ctx, barX + 14, barY + 10, shownW - 28, 12, 6);
       ctx.fill();
     }
   }
   ctx.strokeStyle = '#fff8ea';
-  ctx.lineWidth = 3;
-  roundRect(ctx, barX, barY, barW, barH, 20);
+  ctx.lineWidth = 4;
+  roundRect(ctx, barX, barY, barW, barH, 27);
   ctx.stroke();
 
-  const frogW = 118;
-  const frogH = 100;
   const inset = 46;
+  const hop = bootFailed ? 0 : Math.sin(performance.now() / 160) * 5;
   const frogCX = barX + inset + (barW - inset * 2) * loadShown;
   const frogX = frogCX - frogW / 2;
-  const frogY = barY - frogH + 34;
+  const frogY = barY - frogH + 34 + hop;
   if (frogImg.complete && frogImg.naturalWidth) {
     ctx.drawImage(frogImg, frogX, frogY, frogW, frogH);
   }
-  const pct = Math.round(loadShown * 100);
-  ctx.fillStyle = '#f4e4c4';
-  ctx.font = '46px ' + font;
-  ctx.fillText(pct + '%', cx, barY + 132);
+
+  const pct = Math.round(loadShown * 100) + '%';
+  ctx.font = '32px ' + font;
+  const pctW = Math.max(128, ctx.measureText(pct).width + 44);
+  const pctY = Math.min(area.bottom - 28, barY + 92);
+  ctx.fillStyle = '#f6e7c4';
+  roundRect(ctx, cx - pctW / 2, pctY - 26, pctW, 52, 26);
+  ctx.fill();
+  ctx.fillStyle = '#1d5551';
+  ctx.fillText(pct, cx, pctY);
 }
 
 function loadOneImage(img) {
@@ -512,7 +558,8 @@ async function startBoot() {
   loadTarget = Math.max(loadTarget, 0.06);
   invalidate();
   try {
-    await Promise.all([loadOneImage(frogImg), loadOneImage(lilyImg)]);
+    void loadFont().catch(function (err) { console.warn('[font] 中文字体加载失败', err); });
+    await Promise.all([loadOneImage(frogImg), loadOneImage(lilyImg), loadOneImage(pondImg)]);
     setLoad(0.16);
     const bank = await import('./scenes/bank-pack.js');
     setLoad(0.62);
@@ -528,7 +575,6 @@ async function startBoot() {
     resumeAudio = audio.resumeAudio;
     await import('./scenes/voice-pack.js');
     setLoad(0.9);
-    await loadFont().catch(function (err) { console.warn('[font] 中文字体加载失败', err); });
     const feed = await import('./scenes/feed.js');
     loaded.feed = feed.createScene;
     setLoad(1);
