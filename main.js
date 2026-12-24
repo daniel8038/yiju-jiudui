@@ -141,6 +141,9 @@ const app = {
   get dpr() {
     return view.dpr || 1;
   },
+  get scene() {
+    return activeName || wanted;
+  },
   get font() {
     return font;
   },
@@ -211,12 +214,12 @@ function render() {
     active.render(ctx);
   } else {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = '#10151d';
+    ctx.fillStyle = '#246864';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
   if (wanted !== 'detail' || activeName === wanted || !box) return;
   app.applyDesignTransform(ctx);
-  ctx.fillStyle = '#10151d';
+  ctx.fillStyle = '#246864';
   ctx.fillRect(box.left, box.bottom - MIN_HIT, box.right - box.left, MIN_HIT);
   ctx.fillStyle = '#fff';
   ctx.textAlign = 'center';

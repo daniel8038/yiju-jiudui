@@ -358,28 +358,39 @@ function contentTop(app, reserveBottom) {
   return box.top + Math.min(72, Math.round(extra * 0.28));
 }
 
+const BG_COLOR = '#246864';
+let frogImage = null;
+let frogLoading = false;
+
+function ensureFrogImage(app) {
+  if (frogImage || frogLoading) return;
+  frogLoading = true;
+  const img = new Image();
+  img.onload = function () {
+    frogImage = img;
+    frogLoading = false;
+    if (app && typeof app.invalidate === 'function') app.invalidate();
+  };
+  img.onerror = function () {
+    frogLoading = false;
+  };
+  img.src = 'assets/frog-lily.png';
+}
+
 export function drawBackground(ctx, app) {
   const cw = app.canvas.width;
   const ch = app.canvas.height;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = '#10151d';
+  ctx.fillStyle = BG_COLOR;
   ctx.fillRect(0, 0, cw, ch);
-  ctx.fillStyle = '#182230';
-  ctx.beginPath();
-  ctx.arc(cw * 0.92, ch * 0.08, Math.max(cw, ch) * 0.34, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#141c28';
-  ctx.beginPath();
-  ctx.arc(-cw * 0.06, ch * 0.86, Math.max(cw, ch) * 0.38, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(224,177,90,0.12)';
-  ctx.beginPath();
-  ctx.arc(cw * 0.16, ch * 0.14, Math.max(cw, ch) * 0.18, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(110,184,176,0.08)';
-  ctx.beginPath();
-  ctx.arc(cw * 0.88, ch * 0.72, Math.max(cw, ch) * 0.2, 0, Math.PI * 2);
-  ctx.fill();
+  ensureFrogImage(app);
+  if (!frogImage || !frogImage.width || !frogImage.height) return;
+  const feed = app.scene !== 'detail';
+  const dw = feed ? cw * 0.26 : cw * 0.78;
+  const dh = dw * (frogImage.height / frogImage.width);
+  const x = feed ? cw * 0.028 : (cw - dw) / 2;
+  const y = feed ? ch * 0.845 - dh : ch - dh - ch * 0.028;
+  ctx.drawImage(frogImage, x, y, dw, dh);
 }
 
 function chipWidth(ctx, text, font, metrics) {
@@ -767,7 +778,7 @@ export function drawPlay(ctx, app, layout, pressedId, hint) {
   });
 
   if (game.result !== 'ok') {
-    ctx.fillStyle = game.result === 'bad' ? '#f0b2a6' : 'rgba(244,239,228,0.78)';
+    ctx.fillStyle = game.result === 'bad' ? '#f0b2a6' : '#f4efe4';
     const hintText = game.result === 'bad'
       ? '顺序不对，点词块撤回重排'
       : layout.drag && layout.drag.moved
