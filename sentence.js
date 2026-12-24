@@ -18,6 +18,9 @@ export const game = {
   result: '',
   flash: 0,
   waitNext: 0,
+  cheer: 0,
+  sparks: [],
+  sparkSeeded: false,
   dim: 'all',
   tag: '',
   level: 1,
@@ -95,6 +98,9 @@ export function startRound(store) {
   game.result = '';
   game.flash = 0;
   game.waitNext = 0;
+  game.cheer = 0;
+  game.sparks = [];
+  game.sparkSeeded = false;
   game.pickLevel = game.level;
   const active = store || progressStore;
   if (active && typeof active.recordRound === 'function') active.recordRound(0, 0);
@@ -155,6 +161,9 @@ function loadSentence() {
   game.slot = [];
   game.result = '';
   game.waitNext = 0;
+  game.cheer = 0;
+  game.sparks = [];
+  game.sparkSeeded = false;
 }
 
 export function placeChip(id) {
@@ -202,8 +211,11 @@ function judge() {
     game.combo += 1;
     game.score += Math.min(20, 10 + Math.max(0, game.combo - 1) * 2);
     game.finished += 1;
-    game.flash = 0.45;
-    game.waitNext = 0.9;
+    game.flash = 0.7;
+    game.cheer = 1.15;
+    game.waitNext = 1.2;
+    game.sparks = [];
+    game.sparkSeeded = false;
     playCorrect();
     if (progressStore && typeof progressStore.recordSentence === 'function') progressStore.recordSentence();
     if (progressStore && typeof progressStore.recordBest === 'function') {
@@ -227,13 +239,49 @@ export function goNext() {
   loadSentence();
 }
 
+function seedSparks(cx, cy) {
+  const count = 28 + Math.min(12, game.combo * 2);
+  const sparks = [];
+  for (let i = 0; i < count; i++) {
+    const ang = (Math.PI * 2 * i) / count + (i % 3) * 0.11;
+    const speed = 190 + (i % 5) * 52;
+    sparks.push({
+      x: cx + Math.cos(ang) * 28,
+      y: cy + Math.sin(ang) * 16,
+      vx: Math.cos(ang) * speed,
+      vy: Math.sin(ang) * speed - 110,
+      age: 0,
+      life: 1.02 + (i % 4) * 0.06,
+      r: 8 + (i % 5),
+      tone: i % 3,
+    });
+  }
+  game.sparks = sparks;
+  game.sparkSeeded = true;
+}
+
+function stepSparks(dt) {
+  if (!game.sparks.length) return false;
+  game.sparks.forEach(function (p) {
+    p.age += dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vy += 420 * dt;
+    p.vx *= 0.985;
+  });
+  game.sparks = game.sparks.filter(function (p) { return p.age < p.life; });
+  return game.sparks.length > 0;
+}
+
 export function tick(dt, store) {
   if (game.flash > 0) game.flash = Math.max(0, game.flash - dt);
+  if (game.cheer > 0) game.cheer = Math.max(0, game.cheer - dt);
+  const sparking = stepSparks(dt);
   if (game.waitNext > 0) {
     game.waitNext -= dt;
     if (game.waitNext <= 0) goNext();
   }
-  return game.flash > 0 || game.waitNext > 0;
+  return game.flash > 0 || game.cheer > 0 || sparking || game.waitNext > 0;
 }
 
 function roundRect(ctx, x, y, w, h, r) {
@@ -264,6 +312,10 @@ const SCENE_TONE = {
 
 const BOARD_WIDE = { chipH: 96, rowStep: 112, fontSize: 34, minW: 96, pad: 40, trayMin: 168, trayPad: 56 };
 const BOARD_TIGHT = { chipH: 88, rowStep: 100, fontSize: 30, minW: 88, pad: 32, trayMin: 140, trayPad: 44 };
+const CAT_TOP = 104;
+const PROMPT_TOP = 248;
+const PROMPT_H = 60;
+const SLOT_TOP = PROMPT_TOP + PROMPT_H + 12;
 
 export function drawBackground(ctx, app) {
   const cw = app.canvas.width;
@@ -373,7 +425,7 @@ function buildBoard(ctx, app, reserveBottom, metrics, lists) {
   const box = app.box;
   const left = box.left + 8;
   const right = box.right - 8;
-  const slotTop = box.top + 318;
+  const slotTop = box.top + SLOT_TOP;
   const sourceSlot = lists ? lists.slot : game.slot;
   const sourceBank = lists ? lists.bank : game.chips;
   const slotItems = sourceSlot.length ? sourceSlot : [];
@@ -423,7 +475,7 @@ function withCatHit(app, layout) {
   const box = app.box;
   layout.catHit = {
     x: layout.left,
-    y: box.top + 148,
+    y: box.top + CAT_TOP,
     w: layout.right - layout.left,
     h: 88,
   };
@@ -521,31 +573,16 @@ function drawGhost(ctx, hit, active) {
   ctx.fillRect(hit.x + hit.w * 0.28, hit.y + hit.h / 2 + 8, hit.w * 0.44, 3);
 }
 
-function drawPill(ctx, app, text, x, y, w, h, accent) {
-  ctx.fillStyle = accent ? 'rgba(224,177,90,0.16)' : 'rgba(255,248,236,0.08)';
-  roundRect(ctx, x, y, w, h, h / 2);
-  ctx.fill();
-  ctx.strokeStyle = accent ? 'rgba(224,177,90,0.55)' : 'rgba(212,176,106,0.28)';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-  ctx.fillStyle = '#f7f1e4';
-  app.drawFittedText(ctx, text, x + w / 2, y + h / 2, w - 12, h - 8, {
-    fontSize: 24, minFontSize: 18, fontFamily: app.font, maxLines: 1,
-  });
-}
-
 export function drawPlay(ctx, app, layout, pressedId, hint) {
   const box = app.box;
-  const band = app.centeredBand(box.top, box.top + 268);
+  const band = app.centeredBand(box.top, box.top + 220);
   const sentence = currentSentence();
   const toneColor = SCENE_TONE[sentence.cat] || '#e0b15a';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
   ctx.fillStyle = 'rgba(224,177,90,0.88)';
-  app.drawFittedText(ctx, '场景组句', band.cx, box.top + 10, band.width, 24, {
-    fontSize: 22, minFontSize: 18, fontFamily: app.font, maxLines: 1,
-  });
+
   ctx.fillStyle = '#f7f1e4';
   app.drawFittedText(ctx, '遣词造句学英语', band.cx, box.top + 48, band.width, 56, {
     fontSize: 48, minFontSize: 32, fontFamily: app.font, maxLines: 1,
@@ -554,46 +591,34 @@ export function drawPlay(ctx, app, layout, pressedId, hint) {
   roundRect(ctx, band.cx - 36, box.top + 78, 72, 5, 3);
   ctx.fill();
 
-  const pillW = Math.min(124, (band.width - 24) / 3);
-  const pillH = 42;
-  const pillY = box.top + 94;
-  const gap = 10;
-  const pillsW = pillW * 3 + gap * 2;
-  const pillX = band.cx - pillsW / 2;
-  drawPill(ctx, app, '得分 ' + game.score, pillX, pillY, pillW, pillH, true);
-  drawPill(ctx, app, '最高 ' + app.store.best, pillX + pillW + gap, pillY, pillW, pillH, false);
-  drawPill(ctx, app, '连对 ' + game.combo, pillX + (pillW + gap) * 2, pillY, pillW, pillH, false);
-
   if (layout.catHit) drawButton(ctx, app, filterLabel(), layout.catHit, pressedId === 'cat');
-
-  ctx.fillStyle = 'rgba(247,241,228,0.72)';
-  app.drawFittedText(ctx, '已练 ' + (app.store.done || 0) + ' 句', band.cx, box.top + 248, band.width, 28, {
-    fontSize: 24, minFontSize: 18, fontFamily: app.font, maxLines: 1,
-  });
 
   const cardX = layout.left;
   const cardW = layout.right - layout.left;
+  const promptTop = box.top + PROMPT_TOP;
+  const promptMid = promptTop + PROMPT_H / 2;
   ctx.fillStyle = 'rgba(255,248,236,0.07)';
-  roundRect(ctx, cardX, box.top + 262, cardW, 48, 22);
+  roundRect(ctx, cardX, promptTop, cardW, PROMPT_H, 24);
   ctx.fill();
   ctx.fillStyle = toneColor;
-  roundRect(ctx, cardX, box.top + 262, 8, 48, 4);
+  roundRect(ctx, cardX, promptTop, 8, PROMPT_H, 4);
   ctx.fill();
 
   const tag = sentence.cat || '练习';
-  ctx.font = '24px ' + app.font;
-  const tagW = Math.max(84, Math.ceil(ctx.measureText(tag).width) + 32);
-  roundRect(ctx, cardX + 16, box.top + 270, tagW, 32, 16);
+  ctx.font = '28px ' + app.font;
+  const tagW = Math.max(96, Math.ceil(ctx.measureText(tag).width) + 36);
+  const tagH = 40;
+  roundRect(ctx, cardX + 16, promptMid - tagH / 2, tagW, tagH, 20);
   ctx.fillStyle = toneColor;
   ctx.fill();
   ctx.fillStyle = '#1a2230';
-  app.drawFittedText(ctx, tag, cardX + 16 + tagW / 2, box.top + 286, tagW - 10, 26, {
-    fontSize: 24, minFontSize: 18, fontFamily: app.font, maxLines: 1,
+  app.drawFittedText(ctx, tag, cardX + 16 + tagW / 2, promptMid, tagW - 12, 32, {
+    fontSize: 28, minFontSize: 20, fontFamily: app.font, maxLines: 1,
   });
 
   ctx.fillStyle = '#f7f1e4';
-  app.drawFittedText(ctx, sentence.zh, cardX + cardW / 2 + 36, box.top + 286, cardW - tagW - 56, 36, {
-    fontSize: 28, minFontSize: 20, fontFamily: app.font, maxLines: 1,
+  app.drawFittedText(ctx, sentence.zh, cardX + cardW / 2 + 40, promptMid, cardW - tagW - 64, 44, {
+    fontSize: 34, minFontSize: 24, fontFamily: app.font, maxLines: 1,
   });
 
   ctx.fillStyle = '#f3e6cc';
@@ -617,17 +642,17 @@ export function drawPlay(ctx, app, layout, pressedId, hint) {
     else drawChip(ctx, app, hit, tone, pressedId === 's' + hit.id);
   });
 
-  ctx.fillStyle = game.result === 'ok' ? '#b7d6ae' : game.result === 'bad' ? '#f0b2a6' : 'rgba(244,239,228,0.78)';
-  const hintText = game.result === 'ok'
-    ? '正确'
-    : game.result === 'bad'
+  if (game.result !== 'ok') {
+    ctx.fillStyle = game.result === 'bad' ? '#f0b2a6' : 'rgba(244,239,228,0.78)';
+    const hintText = game.result === 'bad'
       ? '顺序不对，点词块撤回重排'
       : layout.drag && layout.drag.moved
         ? (layout.drag.overSlot ? '松手放到亮起的空位' : '拖回下方可放回待选')
         : hint;
-  app.drawFittedText(ctx, hintText, band.cx, layout.hintY, band.width, 34, {
-    fontSize: 28, minFontSize: 22, fontFamily: app.font, maxLines: 1,
-  });
+    app.drawFittedText(ctx, hintText, band.cx, layout.hintY, band.width, 34, {
+      fontSize: 28, minFontSize: 22, fontFamily: app.font, maxLines: 1,
+    });
+  }
 
   layout.bankHits.forEach(function (hit) { drawChip(ctx, app, hit, 'bank', pressedId === 'b' + hit.id); });
 
@@ -643,10 +668,46 @@ export function drawPlay(ctx, app, layout, pressedId, hint) {
 
   if (game.flash > 0) {
     ctx.fillStyle = game.result === 'ok'
-      ? 'rgba(126,174,122,' + (game.flash * 0.18).toFixed(2) + ')'
+      ? 'rgba(224,196,90,' + Math.min(0.28, game.flash * 0.32).toFixed(2) + ')'
       : 'rgba(210,123,108,' + (game.flash * 0.18).toFixed(2) + ')';
     ctx.fillRect(0, 0, 720, 1560);
   }
+
+  if (game.result === 'ok') drawCheer(ctx, app, layout);
+}
+
+function drawCheer(ctx, app, layout) {
+  const cx = (layout.left + layout.right) / 2;
+  const cy = layout.slotY + layout.trayH / 2;
+  if (!game.sparkSeeded) seedSparks(cx, cy);
+  const t = Math.max(0, Math.min(1, 1 - game.cheer / 1.15));
+  const fade = game.cheer > 0.28 ? 1 : Math.max(0, game.cheer / 0.28);
+
+  ctx.save();
+  ctx.globalAlpha = 0.78 * fade;
+  ctx.strokeStyle = '#e0b15a';
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 42 + t * 168, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.globalAlpha = 0.42 * fade;
+  ctx.strokeStyle = '#f7f1e4';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 22 + t * 228, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  const colors = ['#e0b15a', '#fff6d8', '#8fd18a'];
+  game.sparks.forEach(function (p) {
+    const left = 1 - p.age / p.life;
+    ctx.globalAlpha = Math.max(0, left);
+    ctx.fillStyle = colors[p.tone];
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r * (0.7 + left * 0.5), 0, Math.PI * 2);
+    ctx.fill();
+  });
+  ctx.globalAlpha = 1;
 }
 
 export function drawButton(ctx, app, label, rect, pressed) {

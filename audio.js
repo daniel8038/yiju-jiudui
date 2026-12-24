@@ -14,7 +14,7 @@ function makePool(src, size, volume) {
 }
 
 const tapPool = makePool('audio/tap.mp3', 3, 0.7);
-const okPool = makePool('audio/ok.mp3', 2, 0.8);
+const okPool = makePool('audio/ok.mp3', 2, 0.92);
 const badPool = makePool('audio/bad.mp3', 2, 0.75);
 
 function rewind(audio) {
