@@ -349,8 +349,14 @@ const BOARD_WIDE = { chipH: 96, rowStep: 112, fontSize: 34, minW: 96, pad: 40, t
 const BOARD_TIGHT = { chipH: 88, rowStep: 100, fontSize: 30, minW: 88, pad: 32, trayMin: 140, trayPad: 44 };
 const CAT_TOP = 104;
 const PROMPT_TOP = 248;
-const PROMPT_H = 60;
-const SLOT_TOP = PROMPT_TOP + PROMPT_H + 12;
+
+function contentTop(app, reserveBottom) {
+  const box = app.box;
+  const floor = box.bottom - (reserveBottom || 0);
+  const avail = Math.max(1, floor - box.top);
+  const extra = Math.max(0, avail - 860);
+  return box.top + Math.min(72, Math.round(extra * 0.28));
+}
 
 export function drawBackground(ctx, app) {
   const cw = app.canvas.width;
@@ -403,7 +409,15 @@ function placeRow(items, left, right, y, ctx, font, metrics) {
     let x = left + Math.max(0, (right - left - rowW) / 2);
     const cy = y + rowIndex * metrics.rowStep;
     cells.forEach(function (cell) {
-      hits.push({ id: cell.item.id, text: cell.item.text, x: x, y: cy, w: cell.w, h: metrics.chipH });
+      hits.push({
+        id: cell.item.id,
+        text: cell.item.text,
+        x: x,
+        y: cy,
+        w: cell.w,
+        h: metrics.chipH,
+        fontSize: metrics.fontSize,
+      });
       x += cell.w + gap;
     });
   });
@@ -456,11 +470,88 @@ function dragLists(drag, insertAt, overSlot) {
   return { slot: slot, bank: bank, chip: chip };
 }
 
+function wrapPromptLines(ctx, text, maxWidth, maxLines) {
+  const raw = String(text || '');
+  if (!raw) return [''];
+  if (maxLines <= 1 || ctx.measureText(raw).width <= maxWidth) return [raw];
+  const lines = [];
+  let rest = raw;
+  while (rest && lines.length < maxLines - 1) {
+    if (ctx.measureText(rest).width <= maxWidth) break;
+    let cut = 1;
+    for (let i = 1; i <= rest.length; i += 1) {
+      if (ctx.measureText(rest.slice(0, i)).width > maxWidth) break;
+      cut = i;
+    }
+    lines.push(rest.slice(0, cut));
+    rest = rest.slice(cut);
+  }
+  if (rest) lines.push(rest);
+  return lines;
+}
+
+function fitPromptText(ctx, text, font, maxWidth, maxLines, fontSize, minFontSize) {
+  let chosen = fontSize;
+  let lines = [String(text || '')];
+  for (let size = fontSize; size >= minFontSize; size -= 1) {
+    ctx.font = size + 'px ' + font;
+    const next = wrapPromptLines(ctx, text, maxWidth, maxLines);
+    const widest = next.reduce(function (max, line) { return Math.max(max, ctx.measureText(line).width); }, 0);
+    chosen = size;
+    lines = next;
+    if (widest <= maxWidth + 0.5 && next.length <= maxLines) break;
+  }
+  return { fontSize: chosen, lines: lines };
+}
+
+function layoutPrompt(ctx, app, left, right, top) {
+  const sentence = currentSentence();
+  const tag = sentence.cat || '练习';
+  const zh = sentence.zh || '';
+  ctx.font = '28px ' + app.font;
+  const tagW = Math.max(96, Math.ceil(ctx.measureText(tag).width) + 36);
+  const tagH = 40;
+  const tagX = left + 16;
+  const zhX = tagX + tagW + 12;
+  const zhW = Math.max(48, right - 16 - zhX);
+  let fit = fitPromptText(ctx, zh, app.font, zhW, 1, 34, 24);
+  ctx.font = fit.fontSize + 'px ' + app.font;
+  if (ctx.measureText(zh).width > zhW + 0.5) {
+    fit = fitPromptText(ctx, zh, app.font, zhW, 2, 34, 24);
+  }
+  const lineCount = Math.max(1, fit.lines.length);
+  const height = lineCount > 1 ? Math.max(60, 16 + Math.ceil(lineCount * fit.fontSize * 1.25) + 16) : 60;
+  const mid = top + height / 2;
+  return {
+    top: top,
+    height: height,
+    bottom: top + height,
+    tag: { text: tag, x: tagX, y: mid - tagH / 2, w: tagW, h: tagH },
+    zh: { text: zh, x: zhX, y: mid, w: zhW, h: height - 12, fontSize: fit.fontSize, lines: fit.lines },
+  };
+}
+
+function drawLeftPrompt(ctx, app, prompt) {
+  const lines = prompt.zh.lines && prompt.zh.lines.length ? prompt.zh.lines : [prompt.zh.text];
+  const size = prompt.zh.fontSize || 34;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.font = size + 'px ' + app.font;
+  const step = size * 1.2;
+  const startY = prompt.zh.y - ((lines.length - 1) * step) / 2;
+  lines.forEach(function (line, index) {
+    ctx.fillText(line, prompt.zh.x, startY + index * step);
+  });
+  ctx.textAlign = 'center';
+}
+
 function buildBoard(ctx, app, reserveBottom, metrics, lists) {
   const box = app.box;
+  const origin = contentTop(app, reserveBottom);
   const left = box.left + 8;
   const right = box.right - 8;
-  const slotTop = box.top + SLOT_TOP;
+  const prompt = layoutPrompt(ctx, app, left, right, origin + PROMPT_TOP);
+  const slotTop = prompt.bottom + 12;
   const sourceSlot = lists ? lists.slot : game.slot;
   const sourceBank = lists ? lists.bank : game.chips;
   const slotItems = sourceSlot.length ? sourceSlot : [];
@@ -492,9 +583,12 @@ function buildBoard(ctx, app, reserveBottom, metrics, lists) {
     ? placeRow(sourceBank, left + 16, right - 16, bankTop, ctx, app.font, metrics)
     : { hits: [], height: 0, rows: 0 };
   return {
+    origin: origin,
+    prompt: prompt,
     left: left,
     right: right,
     slotY: slotTop,
+    chipFont: metrics.fontSize,
     trayH: trayH,
     slotHits: slot.hits,
     slotGhosts: ghosts.hits,
@@ -507,10 +601,10 @@ function buildBoard(ctx, app, reserveBottom, metrics, lists) {
 }
 
 function withCatHit(app, layout) {
-  const box = app.box;
+  const origin = layout.origin;
   layout.catHit = {
     x: layout.left,
-    y: box.top + CAT_TOP,
+    y: origin + CAT_TOP,
     w: layout.right - layout.left,
     h: 88,
   };
@@ -554,6 +648,7 @@ export function layoutBoard(ctx, app, reserveBottom, drag) {
     moved: true,
     w: ph ? ph.w : Math.max(metricsWidth(ctx, chip.text, app.font), 96),
     h: layout.chipH || 96,
+    fontSize: layout.chipFont || 34,
   };
   return layout;
 }
@@ -586,9 +681,10 @@ function drawChip(ctx, app, hit, tone, pressed, lifted) {
   ctx.fillStyle = '#1a2230';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  app.drawFittedText(ctx, hit.text, hit.x + hit.w / 2, y + hit.h / 2, hit.w - 18, hit.h - 18, {
-    fontSize: 34,
-    minFontSize: 22,
+  const fontSize = hit.fontSize || 34;
+  app.drawFittedText(ctx, hit.text, hit.x + hit.w / 2, y + hit.h / 2, Math.max(24, hit.w - 18), hit.h - 18, {
+    fontSize: fontSize,
+    minFontSize: 18,
     fontFamily: app.font,
     maxLines: 1,
   });
@@ -609,8 +705,8 @@ function drawGhost(ctx, hit, active) {
 }
 
 export function drawPlay(ctx, app, layout, pressedId, hint) {
-  const box = app.box;
-  const band = app.centeredBand(box.top, box.top + 220);
+  const origin = layout.origin;
+  const band = app.centeredBand(origin, origin + 220);
   const sentence = currentSentence();
   const toneColor = SCENE_TONE[sentence.cat] || '#e0b15a';
   ctx.textAlign = 'center';
@@ -619,42 +715,35 @@ export function drawPlay(ctx, app, layout, pressedId, hint) {
   ctx.fillStyle = 'rgba(224,177,90,0.88)';
 
   ctx.fillStyle = '#f7f1e4';
-  app.drawFittedText(ctx, '遣词造句学英语', band.cx, box.top + 48, band.width, 56, {
+  app.drawFittedText(ctx, '遣词造句学英语', band.cx, origin + 48, band.width, 56, {
     fontSize: 48, minFontSize: 32, fontFamily: app.font, maxLines: 1,
   });
   ctx.fillStyle = '#e0b15a';
-  roundRect(ctx, band.cx - 36, box.top + 78, 72, 5, 3);
+  roundRect(ctx, band.cx - 36, origin + 78, 72, 5, 3);
   ctx.fill();
 
   if (layout.catHit) drawButton(ctx, app, filterLabel(), layout.catHit, pressedId === 'cat');
 
   const cardX = layout.left;
   const cardW = layout.right - layout.left;
-  const promptTop = box.top + PROMPT_TOP;
-  const promptMid = promptTop + PROMPT_H / 2;
+  const prompt = layout.prompt || layoutPrompt(ctx, app, cardX, layout.right, origin + PROMPT_TOP);
   ctx.fillStyle = 'rgba(255,248,236,0.07)';
-  roundRect(ctx, cardX, promptTop, cardW, PROMPT_H, 24);
+  roundRect(ctx, cardX, prompt.top, cardW, prompt.height, 24);
   ctx.fill();
   ctx.fillStyle = toneColor;
-  roundRect(ctx, cardX, promptTop, 8, PROMPT_H, 4);
+  roundRect(ctx, cardX, prompt.top, 8, prompt.height, 4);
   ctx.fill();
 
-  const tag = sentence.cat || '练习';
-  ctx.font = '28px ' + app.font;
-  const tagW = Math.max(96, Math.ceil(ctx.measureText(tag).width) + 36);
-  const tagH = 40;
-  roundRect(ctx, cardX + 16, promptMid - tagH / 2, tagW, tagH, 20);
+  roundRect(ctx, prompt.tag.x, prompt.tag.y, prompt.tag.w, prompt.tag.h, 20);
   ctx.fillStyle = toneColor;
   ctx.fill();
   ctx.fillStyle = '#1a2230';
-  app.drawFittedText(ctx, tag, cardX + 16 + tagW / 2, promptMid, tagW - 12, 32, {
-    fontSize: 28, minFontSize: 20, fontFamily: app.font, maxLines: 1,
+  app.drawFittedText(ctx, prompt.tag.text, prompt.tag.x + prompt.tag.w / 2, prompt.tag.y + prompt.tag.h / 2, prompt.tag.w - 12, 32, {
+    fontSize: 28, minFontSize: 18, fontFamily: app.font, maxLines: 1,
   });
 
   ctx.fillStyle = '#f7f1e4';
-  app.drawFittedText(ctx, sentence.zh, cardX + cardW / 2 + 40, promptMid, cardW - tagW - 64, 44, {
-    fontSize: 34, minFontSize: 24, fontFamily: app.font, maxLines: 1,
-  });
+  drawLeftPrompt(ctx, app, prompt);
 
   ctx.fillStyle = '#f3e6cc';
   roundRect(ctx, layout.left, layout.slotY, layout.right - layout.left, layout.trayH, 30);
@@ -698,6 +787,7 @@ export function drawPlay(ctx, app, layout, pressedId, hint) {
       y: layout.drag.py - layout.drag.grabY,
       w: layout.drag.w,
       h: layout.drag.h,
+      fontSize: layout.chipFont || 34,
     }, 'slot', false, true);
   }
 
@@ -792,6 +882,7 @@ export function drawButton(ctx, app, label, rect, pressed) {
 
 export function layoutPick(app, reserveBottom) {
   const box = app.box;
+  const origin = contentTop(app, reserveBottom);
   const left = box.left + 8;
   const right = box.right - 8;
   const width = right - left;
@@ -803,9 +894,9 @@ export function layoutPick(app, reserveBottom) {
     const row = Math.floor(i / levelCols);
     const rowW = Math.min(levelCols, LEVELS.length - row * levelCols) * levelW + (Math.min(levelCols, LEVELS.length - row * levelCols) - 1) * 6;
     const rowLeft = left + Math.max(0, (width - rowW) / 2);
-    return { id: level.id, text: level.name, x: rowLeft + col * (levelW + 6), y: box.top + 108 + row * 96, w: levelW, h: 88 };
+    return { id: level.id, text: level.name, x: rowLeft + col * (levelW + 6), y: origin + 108 + row * 96, w: levelW, h: 88 };
   });
-  const catTop = box.top + 108 + levelRows * 96 + 8;
+  const catTop = origin + 108 + levelRows * 96 + 8;
   const catCols = Math.floor((width - 18) / 3) >= 88 ? 3 : 2;
   const catW = Math.max(88, Math.floor((width - (catCols - 1) * 6) / catCols));
   const cats = CATS.map(function (cat, i) {
@@ -818,6 +909,7 @@ export function layoutPick(app, reserveBottom) {
   const navY = box.bottom - (reserveBottom || 40) - 100;
   const backW = Math.min(280, width);
   return {
+    origin: origin,
     levels: levels,
     cats: cats,
     back: { x: left + (width - backW) / 2, y: navY, w: backW, h: 88 },
@@ -825,16 +917,16 @@ export function layoutPick(app, reserveBottom) {
 }
 
 export function drawPick(ctx, app, layout, pressedId) {
-  const box = app.box;
-  const band = app.centeredBand(box.top, box.top + 110);
+  const origin = layout.origin;
+  const band = app.centeredBand(origin, origin + 110);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#f7f1e4';
-  app.drawFittedText(ctx, '选择难度和分类', band.cx, box.top + 32, band.width, 44, {
+  app.drawFittedText(ctx, '选择难度和分类', band.cx, origin + 32, band.width, 44, {
     fontSize: 40, minFontSize: 28, fontFamily: app.font, maxLines: 1,
   });
   ctx.fillStyle = 'rgba(247,241,228,0.72)';
-  app.drawFittedText(ctx, '先选难度，再选分类。初级是小学句子', band.cx, box.top + 76, band.width, 28, {
+  app.drawFittedText(ctx, '先选难度，再选分类。初级是小学句子', band.cx, origin + 76, band.width, 28, {
     fontSize: 24, minFontSize: 18, fontFamily: app.font, maxLines: 1,
   });
   layout.levels.forEach(function (hit) {

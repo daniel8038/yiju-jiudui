@@ -4,8 +4,8 @@ import {
   chooseCat, bindStore,
 } from '../sentence.js';
 
-const TAP_SLOP = 22;
-const TAP_TIME = 750;
+const TAP_SLOP = 36;
+const TAP_TIME = 900;
 const ENTRY_MIN_WIDTH = 96;
 
 export function createScene() {
@@ -24,10 +24,10 @@ export function createScene() {
       const eBox = app.placeCenteredHitbox({
         width: Math.min(300, safeWidth - 16),
         height: 88,
-        preferredY: safe.bottom - 44 - 28,
+        preferredY: safe.bottom - 44 - 36,
         hardMinWidth: ENTRY_MIN_WIDTH,
         minHeight: 88,
-        bottomGap: 24,
+        bottomGap: 36,
       });
       return { x: eBox.x, y: eBox.y, w: eBox.width, h: eBox.height };
     })() : null;

@@ -23,7 +23,6 @@ const TITLE = '遣词造句学英语';
 const W = 720;
 const H = 1560;
 const MIN_HIT = 88;
-const DESIGN_BOUNDS = { left: 0, top: 0, right: W, bottom: H };
 
 // ---------------- 画布和坐标 ----------------
 const canvas = document.createElement('canvas');
@@ -81,11 +80,35 @@ function viewportDesignRect() {
 }
 
 function safeLayoutOptions() {
-  return { transformRect: designRect, fallbackBounds: DESIGN_BOUNDS };
+  return { transformRect: designRect, fallbackBounds: viewportDesignRect() };
+}
+
+// 宿主快照贴着屏幕边缘时，按当前视口比例补回顶部和底部栏位，避免不同分辨率都把内容顶到最上沿。
+function adaptSafeRegions(regions, scene) {
+  const vp = regions.viewport;
+  const h = Math.max(1, vp.bottom - vp.top);
+  const safe = {
+    left: regions.safe.left,
+    top: regions.safe.top,
+    right: regions.safe.right,
+    bottom: regions.safe.bottom,
+  };
+  const topFloor = vp.top + h * (scene === 'detail' ? 0.12 : 0.145);
+  const bottomCeil = vp.bottom - h * (scene === 'detail' ? 0.08 : 0.115);
+  if (safe.top <= vp.top + h * 0.04) safe.top = Math.max(safe.top, topFloor);
+  if (safe.bottom >= vp.bottom - h * 0.03) safe.bottom = Math.min(safe.bottom, bottomCeil);
+  if (safe.right - safe.left < 160 || safe.bottom - safe.top < 240) return regions;
+  return {
+    viewport: vp,
+    safe: safe,
+    avoids: regions.avoids,
+    cx: regions.cx,
+    cy: regions.cy,
+  };
 }
 
 function computeRegions(scene = wanted) {
-  return resolveSafeRegions(viewportDesignRect(), snapshot, scene, safeLayoutOptions());
+  return adaptSafeRegions(resolveSafeRegions(viewportDesignRect(), snapshot, scene, safeLayoutOptions()), scene);
 }
 
 // layoutBox 优先在 safeArea 避开 avoidAreas 后的区域里取以屏幕水平中轴对称的最大矩形，
