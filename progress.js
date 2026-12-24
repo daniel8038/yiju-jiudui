@@ -90,6 +90,18 @@ export function createSentenceProgress(onRestore) {
       state.done += 1;
       cloud.changed();
     },
+    recordBest(score, combo) {
+      let changed = false;
+      if (Number.isSafeInteger(score) && score > state.best) {
+        state.best = score;
+        changed = true;
+      }
+      if (Number.isSafeInteger(combo) && combo > state.bestCombo) {
+        state.bestCombo = combo;
+        changed = true;
+      }
+      if (changed) cloud.changed();
+    },
     recordRound(score, combo) {
       if (Number.isSafeInteger(score) && score > state.best) state.best = score;
       if (Number.isSafeInteger(combo) && combo > state.bestCombo) state.bestCombo = combo;

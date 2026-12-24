@@ -1,6 +1,6 @@
 import {
   game, startRound, placeChip, removeChip, insertChip, tick, drawBackground, drawPlay,
-  drawOver, layoutBoard, layoutPick, drawPick, findHit, hitRect, openPick, closePick,
+  layoutBoard, layoutPick, drawPick, findHit, hitRect, openPick, closePick,
   chooseLevel, chooseCat, bindStore,
 } from '../sentence.js';
 
@@ -10,35 +10,11 @@ export function createScene() {
   let app = null;
   let drag = null;
   let lastLayout = null;
-  let retry = null;
-  let cachedBox = null;
-
-  function layoutRetry() {
-    const box = app.box;
-    if (cachedBox === box && retry !== undefined) return retry;
-    cachedBox = box;
-    if (game.state !== 'over' || !box) {
-      retry = null;
-      return retry;
-    }
-    const r = app.placeCenteredHitbox({
-      width: Math.min(300, box.right - box.left - 16),
-      height: 96,
-      preferredY: box.bottom - 70,
-      hardMinWidth: 120,
-      minHeight: 88,
-      bottomGap: 20,
-    });
-    retry = { x: r.x, y: r.y, w: r.width, h: r.height };
-    return retry;
-  }
 
   return {
     mount(hostApp) {
       app = hostApp;
       drag = null;
-      cachedBox = null;
-      retry = undefined;
       bindStore(app.store);
       if (game.chips.length + game.slot.length === 0) startRound(app.store);
     },
@@ -48,24 +24,15 @@ export function createScene() {
     },
     onLayout() {
       drag = null;
-      cachedBox = null;
-      retry = undefined;
     },
     cancelPress() { drag = null; },
     update(dt) {
-      cachedBox = null;
-      retry = undefined;
       return tick(dt, app.store) || !!drag;
     },
 
     onPointer(type, p, e) {
       if (!app || !app.box) return;
-      const btn = layoutRetry();
       if (type === 'pointerdown') {
-        if (game.state === 'over' && hitRect(p, btn)) {
-          drag = { id: e.pointerId, kind: 'retry' };
-          return;
-        }
         if (game.state === 'pick' && lastLayout && app.isPointInteractive(p)) {
           drag = { id: e.pointerId, kind: 'pick', x: e.clientX, y: e.clientY, moved: false, p: p };
           return;
@@ -107,8 +74,7 @@ export function createScene() {
       }
       if (type === 'pointerup' || type === 'pointercancel') {
         if (type === 'pointerup') {
-          if (drag.kind === 'retry' && hitRect(p, btn)) startRound(app.store);
-          else if (drag.kind === 'cat') {
+          if (drag.kind === 'cat') {
             openPick();
             app.vibrate();
           } else if (drag.kind === 'pick' && lastLayout) {
@@ -140,11 +106,7 @@ export function createScene() {
       drawBackground(ctx, app);
       if (!app.box) return;
       app.applyDesignTransform(ctx);
-      const btn = layoutRetry();
-      if (game.state === 'over') {
-        lastLayout = null;
-        drawOver(ctx, app, btn, drag?.kind === 'retry');
-      } else if (game.state === 'pick') {
+      if (game.state === 'pick') {
         lastLayout = layoutPick(app, 48);
         drawPick(ctx, app, lastLayout, '');
       } else {

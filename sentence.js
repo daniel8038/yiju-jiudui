@@ -6,15 +6,12 @@ import { CATS, LEVELS, catName, levelName, normalizeCat, normalizeLevel, sentenc
 
 export { SENTENCES };
 
-const ROUND_SIZE = 8;
-
 export const game = {
   state: 'play',
   index: 0,
-  order: [0, 1, 2, 3, 4, 5, 6, 7],
+  order: [0],
   score: 0,
   combo: 0,
-  roundBestCombo: 0,
   finished: 0,
   chips: [],
   slot: [],
@@ -73,18 +70,14 @@ function poolOf(cat, level) {
   });
 }
 
-function buildRound(store) {
+function currentIndex(store) {
   const pool = poolOf(game.tag, game.level);
-  const size = Math.max(1, Math.min(ROUND_SIZE, pool.length || 1));
-  const start = store && typeof store.cursorOf === 'function' ? store.cursorOf(game.tag, game.level) : 0;
-  const order = [];
+  const cursor = store && typeof store.cursorOf === 'function' ? store.cursorOf(game.tag, game.level) : 0;
   if (!pool.length) {
     const fallback = poolOf('', 1);
-    for (let i = 0; i < size; i++) order.push(fallback[i % fallback.length] || 0);
-  } else {
-    for (let i = 0; i < size; i++) order.push(pool[(start + i) % pool.length]);
+    return fallback[cursor % Math.max(1, fallback.length)] || 0;
   }
-  return order;
+  return pool[cursor % pool.length];
 }
 
 export function startRound(store) {
@@ -96,15 +89,15 @@ export function startRound(store) {
   }
   game.state = 'play';
   game.index = 0;
-  game.order = buildRound(store);
   game.score = 0;
   game.combo = 0;
-  game.roundBestCombo = 0;
   game.finished = 0;
   game.result = '';
   game.flash = 0;
   game.waitNext = 0;
   game.pickLevel = game.level;
+  const active = store || progressStore;
+  if (active && typeof active.recordRound === 'function') active.recordRound(0, 0);
   loadSentence();
 }
 
@@ -122,7 +115,6 @@ export function applySavedProgress(store) {
 }
 
 export function openPick() {
-  if (game.state === 'over') return;
   game.state = 'pick';
   game.pickLevel = game.level || 1;
 }
@@ -155,9 +147,11 @@ function applyFilter(cat, level) {
 }
 
 function loadSentence() {
+  game.order = [currentIndex(progressStore)];
+  game.index = 0;
   const words = wordsOf(currentSentence().en);
   const chips = words.map(function (text, id) { return { id: id, text: text }; });
-  game.chips = shuffle(chips, 97 + game.index * 17 + game.order[game.index] * 13);
+  game.chips = shuffle(chips, 97 + currentSentence().id * 13);
   game.slot = [];
   game.result = '';
   game.waitNext = 0;
@@ -206,13 +200,15 @@ function judge() {
   if (ok) {
     game.result = 'ok';
     game.combo += 1;
-    game.roundBestCombo = Math.max(game.roundBestCombo, game.combo);
     game.score += Math.min(20, 10 + Math.max(0, game.combo - 1) * 2);
     game.finished += 1;
     game.flash = 0.45;
     game.waitNext = 0.9;
     playCorrect();
     if (progressStore && typeof progressStore.recordSentence === 'function') progressStore.recordSentence();
+    if (progressStore && typeof progressStore.recordBest === 'function') {
+      progressStore.recordBest(game.score, game.combo);
+    }
     if (progressStore && typeof progressStore.setCursor === 'function') {
       const pool = poolOf(game.tag, game.level);
       const next = (progressStore.cursorOf(game.tag, game.level) + 1) % Math.max(1, pool.length);
@@ -226,27 +222,16 @@ function judge() {
   }
 }
 
-export function goNext(store) {
+export function goNext() {
   if (game.state !== 'play') return;
-  if (game.index >= game.order.length - 1) {
-    endRound(store);
-    return;
-  }
-  game.index += 1;
   loadSentence();
-}
-
-function endRound(store) {
-  game.state = 'over';
-  game.waitNext = 0;
-  store.recordRound(game.score, game.roundBestCombo, game.finished);
 }
 
 export function tick(dt, store) {
   if (game.flash > 0) game.flash = Math.max(0, game.flash - dt);
   if (game.waitNext > 0) {
     game.waitNext -= dt;
-    if (game.waitNext <= 0) goNext(store);
+    if (game.waitNext <= 0) goNext();
   }
   return game.flash > 0 || game.waitNext > 0;
 }
@@ -582,7 +567,7 @@ export function drawPlay(ctx, app, layout, pressedId, hint) {
   if (layout.catHit) drawButton(ctx, app, filterLabel(), layout.catHit, pressedId === 'cat');
 
   ctx.fillStyle = 'rgba(247,241,228,0.72)';
-  app.drawFittedText(ctx, '本轮 ' + (game.index + 1) + ' / ' + game.order.length, band.cx, box.top + 248, band.width, 28, {
+  app.drawFittedText(ctx, '已练 ' + (app.store.done || 0) + ' 句', band.cx, box.top + 248, band.width, 28, {
     fontSize: 24, minFontSize: 18, fontFamily: app.font, maxLines: 1,
   });
 
@@ -662,36 +647,6 @@ export function drawPlay(ctx, app, layout, pressedId, hint) {
       : 'rgba(210,123,108,' + (game.flash * 0.18).toFixed(2) + ')';
     ctx.fillRect(0, 0, 720, 1560);
   }
-}
-
-export function drawOver(ctx, app, retry, pressed) {
-  const box = app.box;
-  const band = app.centeredBand(box.top + 240, box.top + 780);
-  const cardW = Math.min(560, band.width);
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#f3e6cc';
-  roundRect(ctx, band.cx - cardW / 2, box.top + 260, cardW, 340, 34);
-  ctx.fill();
-  ctx.fillStyle = '#e0b15a';
-  roundRect(ctx, band.cx - 36, box.top + 292, 72, 5, 3);
-  ctx.fill();
-  ctx.fillStyle = '#a78445';
-  app.drawFittedText(ctx, '遣词造句学英语', band.cx, box.top + 328, band.width, 36, {
-    fontSize: 28, minFontSize: 20, fontFamily: app.font, maxLines: 1,
-  });
-  ctx.fillStyle = '#1a2230';
-  app.drawFittedText(ctx, '本轮完成', band.cx, box.top + 392, band.width, 60, {
-    fontSize: 52, minFontSize: 36, fontFamily: app.font, maxLines: 1,
-  });
-  ctx.fillStyle = 'rgba(26,34,48,0.78)';
-  app.drawFittedText(ctx, '得分 ' + game.score, band.cx, box.top + 468, band.width, 44, {
-    fontSize: 40, minFontSize: 28, fontFamily: app.font, maxLines: 1,
-  });
-  app.drawFittedText(ctx, '最高 ' + app.store.best + '    最高连对 ' + app.store.bestCombo, band.cx, box.top + 524, band.width, 34, {
-    fontSize: 26, minFontSize: 20, fontFamily: app.font, maxLines: 1,
-  });
-  if (retry) drawButton(ctx, app, '再来一局', retry, pressed);
 }
 
 export function drawButton(ctx, app, label, rect, pressed) {
@@ -790,4 +745,4 @@ export function findHit(p, hits) {
   return null;
 }
 
-startRound({ plays: 0, recordRound: function () {}, recordSentence: function () {} });
+startRound({ plays: 0, recordRound: function () {}, recordSentence: function () {}, recordBest: function () {} });

@@ -1,5 +1,5 @@
 import {
-  game, startRound, placeChip, removeChip, tick, drawBackground, drawPlay, drawOver,
+  game, startRound, placeChip, removeChip, tick, drawBackground, drawPlay,
   drawButton, layoutBoard, layoutPick, drawPick, findHit, hitRect, openPick, closePick, chooseLevel,
   chooseCat, bindStore,
 } from '../sentence.js';
@@ -31,19 +31,8 @@ export function createScene() {
       });
       return { x: eBox.x, y: eBox.y, w: eBox.width, h: eBox.height };
     })() : null;
-    const retry = game.state === 'over' ? (function () {
-      const r = app.placeCenteredHitbox({
-        width: Math.min(280, safeWidth - 16),
-        height: 88,
-        preferredY: entry ? entry.y - 70 : safe.bottom - 80,
-        hardMinWidth: ENTRY_MIN_WIDTH,
-        minHeight: 88,
-        bottomGap: entry ? Math.max(24, safe.bottom - entry.y + 12) : 24,
-      });
-      return { x: r.x, y: r.y, w: r.width, h: r.height };
-    })() : null;
     cachedBox = box;
-    cached = { entry: entry, retry: retry, state: game.state };
+    cached = { entry: entry, state: game.state };
     return cached;
   }
 
@@ -77,7 +66,6 @@ export function createScene() {
         if (!press || e.timeStamp - press.time > TAP_TIME) {
           let hit = null;
           if (hitRect(p, ui.entry)) hit = 'entry';
-          else if (game.state === 'over' && hitRect(p, ui.retry)) hit = 'retry';
           else if (game.state === 'pick' && lastLayout && app.isPointInteractive(p)) {
             const level = lastLayout.levels.find(function (item) { return hitRect(p, item); });
             const cat = lastLayout.cats.find(function (item) { return hitRect(p, item); });
@@ -105,10 +93,7 @@ export function createScene() {
       let action;
       if (type === 'pointerup' && !press.moved && e.timeStamp - press.time <= TAP_TIME) {
         if (press.hit === 'entry' && hitRect(p, ui.entry)) action = 'enter-detail';
-        else if (press.hit === 'retry' && hitRect(p, ui.retry)) {
-          startRound(app.store);
-          app.vibrate();
-        } else if (press.hit === 'cat' && lastLayout && hitRect(p, lastLayout.catHit)) {
+        else if (press.hit === 'cat' && lastLayout && hitRect(p, lastLayout.catHit)) {
           openPick();
           app.vibrate();
         } else if (press.hit === 'back' && lastLayout && hitRect(p, lastLayout.back)) {
@@ -153,10 +138,7 @@ export function createScene() {
       if (!app.box) return;
       app.applyDesignTransform(ctx);
       const ui = layout();
-      if (game.state === 'over') {
-        lastLayout = null;
-        drawOver(ctx, app, ui.retry, press?.hit === 'retry' && !press.moved);
-      } else if (game.state === 'pick') {
+      if (game.state === 'pick') {
         lastLayout = layoutPick(app, ui.entry ? 168 : 40);
         drawPick(ctx, app, lastLayout, press && !press.moved ? press.hit : '');
       } else {
