@@ -1,6 +1,6 @@
 // 遣词造句学英语：Feed 与详情页共用题库、判定、进度和画法。这里不接输入。
 
-import { playTap, playBad, playCorrect } from './audio.js';
+import { playTap, playBad, playCorrect, playWord, playSentence, prepareSpeak, stopSpeech } from './audio.js';
 import { SENTENCES } from './bank.js';
 import { CATS, LEVELS, catName, levelName, normalizeCat, normalizeLevel, sentenceMatches } from './categories.js';
 
@@ -21,6 +21,9 @@ export const game = {
   cheer: 0,
   sparks: [],
   sparkSeeded: false,
+  reading: false,
+  afterRead: 0,
+  speakLine: [],
   dim: 'all',
   tag: '',
   level: 1,
@@ -153,6 +156,7 @@ function applyFilter(cat, level) {
 }
 
 function loadSentence() {
+  stopSpeech();
   game.order = [currentIndex(progressStore)];
   game.index = 0;
   const words = wordsOf(currentSentence().en);
@@ -162,8 +166,20 @@ function loadSentence() {
   game.result = '';
   game.waitNext = 0;
   game.cheer = 0;
+  game.reading = false;
+  game.afterRead = 0;
+  game.speakLine = words.slice();
   game.sparks = [];
   game.sparkSeeded = false;
+  prepareSpeak(game.speakLine);
+}
+
+function slotFilled() {
+  return game.speakLine.length > 0 && game.slot.length === game.speakLine.length;
+}
+
+function slotCorrect() {
+  return slotFilled() && game.slot.every(function (chip, i) { return chip.id === i; });
 }
 
 export function placeChip(id) {
@@ -173,8 +189,8 @@ export function placeChip(id) {
   game.chips = game.chips.filter(function (item) { return item.id !== id; });
   game.slot.push(chip);
   game.result = '';
-  playTap();
-  if (game.slot.length === wordsOf(currentSentence().en).length) judge();
+  if (!slotCorrect()) playWord(chip.text);
+  if (slotFilled()) judge();
   return true;
 }
 
@@ -185,7 +201,7 @@ export function removeChip(id) {
   const chip = game.slot.splice(at, 1)[0];
   game.chips.push(chip);
   game.result = '';
-  playTap();
+  playWord(chip.text);
   return true;
 }
 
@@ -199,24 +215,26 @@ export function insertChip(id, at) {
   const dest = Math.max(0, Math.min(at, game.slot.length));
   game.slot.splice(dest, 0, chip);
   game.result = '';
-  playTap();
-  if (game.slot.length === wordsOf(currentSentence().en).length) judge();
+  if (!slotCorrect()) playWord(chip.text);
+  if (slotFilled()) judge();
   return true;
 }
 
 function judge() {
-  const ok = game.slot.every(function (chip, i) { return chip.id === i; });
+  const ok = slotCorrect();
   if (ok) {
     game.result = 'ok';
     game.combo += 1;
     game.score += Math.min(20, 10 + Math.max(0, game.combo - 1) * 2);
     game.finished += 1;
-    game.flash = 0.55;
-    game.cheer = 1.28;
-    game.waitNext = 1.32;
+    game.flash = 0;
+    game.cheer = 0;
+    game.waitNext = 0;
     game.sparks = [];
     game.sparkSeeded = false;
-    playCorrect();
+    game.reading = true;
+    game.afterRead = 0;
+    playSentence(game.speakLine, afterSentenceRead);
     if (progressStore && typeof progressStore.recordSentence === 'function') progressStore.recordSentence();
     if (progressStore && typeof progressStore.recordBest === 'function') {
       progressStore.recordBest(game.score, game.combo);
@@ -232,6 +250,23 @@ function judge() {
     game.flash = 0.35;
     playBad();
   }
+}
+
+function afterSentenceRead() {
+  if (game.result !== 'ok') return;
+  game.afterRead = 0.3;
+}
+
+function celebrateCorrect() {
+  if (game.result !== 'ok') return;
+  game.reading = false;
+  game.afterRead = 0;
+  game.flash = 0.55;
+  game.cheer = 1.28;
+  game.waitNext = 1.32;
+  game.sparks = [];
+  game.sparkSeeded = false;
+  playCorrect();
 }
 
 export function goNext() {
@@ -312,11 +347,15 @@ export function tick(dt, store) {
   if (game.flash > 0) game.flash = Math.max(0, game.flash - dt);
   if (game.cheer > 0) game.cheer = Math.max(0, game.cheer - dt);
   const sparking = stepSparks(dt);
+  if (game.afterRead > 0) {
+    game.afterRead -= dt;
+    if (game.afterRead <= 0) celebrateCorrect();
+  }
   if (game.waitNext > 0) {
     game.waitNext -= dt;
     if (game.waitNext <= 0) goNext();
   }
-  return game.flash > 0 || game.cheer > 0 || sparking || game.waitNext > 0;
+  return game.flash > 0 || game.cheer > 0 || sparking || game.waitNext > 0 || game.reading || game.afterRead > 0;
 }
 
 function roundRect(ctx, x, y, w, h, r) {
@@ -809,7 +848,7 @@ export function drawPlay(ctx, app, layout, pressedId, hint) {
     ctx.fillRect(0, 0, 720, 1560);
   }
 
-  if (game.result === 'ok') drawCheer(ctx, app, layout);
+  if (game.result === 'ok' && game.cheer > 0) drawCheer(ctx, app, layout);
 }
 
 function drawCheer(ctx, app, layout) {
