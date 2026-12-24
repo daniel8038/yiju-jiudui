@@ -211,9 +211,9 @@ function judge() {
     game.combo += 1;
     game.score += Math.min(20, 10 + Math.max(0, game.combo - 1) * 2);
     game.finished += 1;
-    game.flash = 0.7;
-    game.cheer = 1.15;
-    game.waitNext = 1.2;
+    game.flash = 0.55;
+    game.cheer = 1.28;
+    game.waitNext = 1.32;
     game.sparks = [];
     game.sparkSeeded = false;
     playCorrect();
@@ -240,20 +240,51 @@ export function goNext() {
 }
 
 function seedSparks(cx, cy) {
-  const count = 28 + Math.min(12, game.combo * 2);
   const sparks = [];
-  for (let i = 0; i < count; i++) {
-    const ang = (Math.PI * 2 * i) / count + (i % 3) * 0.11;
-    const speed = 190 + (i % 5) * 52;
+  const bursts = [
+    { x: cx - 140, y: cy - 70, delay: 0 },
+    { x: cx, y: cy - 108, delay: 0.07 },
+    { x: cx + 140, y: cy - 64, delay: 0.14 },
+  ];
+  bursts.forEach(function (burst, bi) {
+    const rays = 18 + Math.min(6, game.combo);
+    for (let i = 0; i < rays; i++) {
+      const spread = (i / (rays - 1) - 0.5) * Math.PI * 1.55;
+      const ang = -Math.PI / 2 + spread + (bi - 1) * 0.05;
+      const speed = 280 + (i % 5) * 56 + bi * 16;
+      sparks.push({
+        kind: 'spark',
+        delay: burst.delay,
+        x: burst.x,
+        y: burst.y,
+        px: burst.x,
+        py: burst.y,
+        vx: Math.cos(ang) * speed,
+        vy: Math.sin(ang) * speed,
+        age: 0,
+        life: 0.92 + (i % 4) * 0.08,
+        tone: (i + bi) % 4,
+      });
+    }
+  });
+  for (let i = 0; i < 24; i++) {
+    const ang = -Math.PI * 0.92 + (i / 23) * Math.PI * 0.84;
     sparks.push({
-      x: cx + Math.cos(ang) * 28,
-      y: cy + Math.sin(ang) * 16,
-      vx: Math.cos(ang) * speed,
-      vy: Math.sin(ang) * speed - 110,
+      kind: 'confetti',
+      delay: 0.04,
+      x: cx + (i % 5 - 2) * 18,
+      y: cy - 8,
+      px: cx,
+      py: cy,
+      vx: Math.cos(ang) * (90 + (i % 5) * 24),
+      vy: -240 - (i % 4) * 28,
+      rot: i * 0.37,
+      vr: (i % 2 ? 1 : -1) * (5 + (i % 4)),
+      w: 10 + (i % 4),
+      h: 20 + (i % 6),
       age: 0,
-      life: 1.02 + (i % 4) * 0.06,
-      r: 8 + (i % 5),
-      tone: i % 3,
+      life: 1.18 + (i % 3) * 0.06,
+      tone: i % 4,
     });
   }
   game.sparks = sparks;
@@ -264,12 +295,16 @@ function stepSparks(dt) {
   if (!game.sparks.length) return false;
   game.sparks.forEach(function (p) {
     p.age += dt;
+    if (p.age < p.delay) return;
+    p.px = p.x;
+    p.py = p.y;
     p.x += p.vx * dt;
     p.y += p.vy * dt;
-    p.vy += 420 * dt;
-    p.vx *= 0.985;
+    p.vy += (p.kind === 'confetti' ? 360 : 540) * dt;
+    p.vx *= p.kind === 'confetti' ? 0.994 : 0.988;
+    if (p.kind === 'confetti') p.rot += p.vr * dt;
   });
-  game.sparks = game.sparks.filter(function (p) { return p.age < p.life; });
+  game.sparks = game.sparks.filter(function (p) { return p.age < p.life + p.delay; });
   return game.sparks.length > 0;
 }
 
@@ -668,7 +703,7 @@ export function drawPlay(ctx, app, layout, pressedId, hint) {
 
   if (game.flash > 0) {
     ctx.fillStyle = game.result === 'ok'
-      ? 'rgba(224,196,90,' + Math.min(0.28, game.flash * 0.32).toFixed(2) + ')'
+      ? 'rgba(224,196,90,' + Math.min(0.14, game.flash * 0.18).toFixed(2) + ')'
       : 'rgba(210,123,108,' + (game.flash * 0.18).toFixed(2) + ')';
     ctx.fillRect(0, 0, 720, 1560);
   }
@@ -680,32 +715,57 @@ function drawCheer(ctx, app, layout) {
   const cx = (layout.left + layout.right) / 2;
   const cy = layout.slotY + layout.trayH / 2;
   if (!game.sparkSeeded) seedSparks(cx, cy);
-  const t = Math.max(0, Math.min(1, 1 - game.cheer / 1.15));
   const fade = game.cheer > 0.28 ? 1 : Math.max(0, game.cheer / 0.28);
+  const colors = ['#e0b15a', '#fff6d8', '#8fd18a', '#f0b27a'];
+  const bursts = [
+    { x: cx - 140, y: cy - 70, delay: 0 },
+    { x: cx, y: cy - 108, delay: 0.07 },
+    { x: cx + 140, y: cy - 64, delay: 0.14 },
+  ];
 
-  ctx.save();
-  ctx.globalAlpha = 0.78 * fade;
-  ctx.strokeStyle = '#e0b15a';
-  ctx.lineWidth = 8;
-  ctx.beginPath();
-  ctx.arc(cx, cy, 42 + t * 168, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.globalAlpha = 0.42 * fade;
-  ctx.strokeStyle = '#f7f1e4';
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.arc(cx, cy, 22 + t * 228, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.restore();
-
-  const colors = ['#e0b15a', '#fff6d8', '#8fd18a'];
-  game.sparks.forEach(function (p) {
-    const left = 1 - p.age / p.life;
-    ctx.globalAlpha = Math.max(0, left);
-    ctx.fillStyle = colors[p.tone];
+  bursts.forEach(function (burst, i) {
+    const age = Math.max(0, 1.28 - game.cheer - burst.delay);
+    if (age <= 0 || age > 0.22) return;
+    const pop = 1 - age / 0.22;
+    ctx.globalAlpha = 0.55 * pop * fade;
+    ctx.fillStyle = colors[i % colors.length];
     ctx.beginPath();
-    ctx.arc(p.x, p.y, p.r * (0.7 + left * 0.5), 0, Math.PI * 2);
+    ctx.arc(burst.x, burst.y, 10 + (1 - pop) * 18, 0, Math.PI * 2);
     ctx.fill();
+  });
+
+  game.sparks.forEach(function (p) {
+    if (p.age < p.delay) return;
+    const lived = p.age - p.delay;
+    const left = Math.max(0, 1 - lived / p.life);
+    ctx.globalAlpha = left * fade;
+    ctx.strokeStyle = colors[p.tone];
+    ctx.fillStyle = colors[p.tone];
+    if (p.kind === 'spark') {
+      ctx.lineWidth = 4 + left * 2.4;
+      ctx.beginPath();
+      const dx = p.x - p.px;
+      const dy = p.y - p.py;
+      if (dx * dx + dy * dy < 36) {
+        const mag = Math.sqrt(p.vx * p.vx + p.vy * p.vy) || 1;
+        const len = 16 + left * 28;
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(p.x - (p.vx / mag) * len, p.y - (p.vy / mag) * len);
+      } else {
+        ctx.moveTo(p.px, p.py);
+        ctx.lineTo(p.x, p.y);
+      }
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 3.6 + left * 2.4, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot);
+      ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+      ctx.restore();
+    }
   });
   ctx.globalAlpha = 1;
 }
