@@ -1,17 +1,12 @@
 // 遣词造句学英语：Feed 与详情页共用题库、判定、进度和画法。这里不接输入。
 
-import { playTap, playBad, playCorrect, sentenceWait, stopVoice } from './audio.js';
+import { playTap, playBad, playCorrect } from './audio.js';
+import { SENTENCES } from './bank.js';
+import { CATS, LEVELS, catName, levelName, normalizeCat, normalizeLevel, sentenceMatches } from './categories.js';
 
-export const SENTENCES = [
-  { scene: '出行', zh: '我需要一张去车站的票。', en: 'I need a ticket to the station.' },
-  { scene: '点餐', zh: '我能来一杯茶吗？', en: 'Can I have a cup of tea?' },
-  { scene: '问路', zh: '最近的地铁站在哪？', en: 'Where is the nearest subway?' },
-  { scene: '购物', zh: '这个蓝色的包多少钱？', en: 'How much is this blue bag?' },
-  { scene: '出行', zh: '火车今晚八点开。', en: 'The train leaves at eight tonight.' },
-  { scene: '点餐', zh: '请现在把账单拿来。', en: 'Please bring me the bill now.' },
-  { scene: '问路', zh: '在第二个红绿灯左转。', en: 'Turn left at the second light.' },
-  { scene: '购物', zh: '我今天只是随便看看。', en: 'I am just looking around today.' },
-];
+export { SENTENCES };
+
+const ROUND_SIZE = 8;
 
 export const game = {
   state: 'play',
@@ -26,9 +21,17 @@ export const game = {
   result: '',
   flash: 0,
   waitNext: 0,
+  dim: 'all',
+  tag: '',
+  level: 1,
+  pickLevel: 1,
 };
 
 let progressStore = null;
+
+export function bindStore(store) {
+  if (store) progressStore = store;
+}
 
 function wordsOf(en) {
   return en.trim().split(/\s+/);
@@ -53,15 +56,47 @@ function shuffle(list, seed) {
 }
 
 export function currentSentence() {
-  return SENTENCES[game.order[game.index]];
+  return SENTENCES[game.order[game.index]] || SENTENCES[0];
+}
+
+export function filterLabel() {
+  const level = levelName(game.level);
+  if (!game.tag) return level + ' · 分类：全部';
+  return level + ' · ' + catName(game.tag);
+}
+
+function poolOf(cat, level) {
+  const lv = normalizeLevel(level);
+  return SENTENCES.map(function (item, index) { return index; }).filter(function (index) {
+    const item = SENTENCES[index];
+    return item.level === lv && sentenceMatches(item, cat);
+  });
+}
+
+function buildRound(store) {
+  const pool = poolOf(game.tag, game.level);
+  const size = Math.max(1, Math.min(ROUND_SIZE, pool.length || 1));
+  const start = store && typeof store.cursorOf === 'function' ? store.cursorOf(game.tag, game.level) : 0;
+  const order = [];
+  if (!pool.length) {
+    const fallback = poolOf('', 1);
+    for (let i = 0; i < size; i++) order.push(fallback[i % fallback.length] || 0);
+  } else {
+    for (let i = 0; i < size; i++) order.push(pool[(start + i) % pool.length]);
+  }
+  return order;
 }
 
 export function startRound(store) {
   progressStore = store || progressStore;
-  const shift = (store && store.plays ? store.plays : 0) % SENTENCES.length;
+  if (store) {
+    game.tag = normalizeCat(store.dim, store.tag);
+    game.dim = game.tag ? 'cat' : 'all';
+    game.level = normalizeLevel(store.level);
+  }
   game.state = 'play';
   game.index = 0;
-  game.order = SENTENCES.map(function (_, i) { return (i + shift) % SENTENCES.length; });
+  game.order = buildRound(store);
   game.score = 0;
   game.combo = 0;
   game.roundBestCombo = 0;
@@ -69,7 +104,54 @@ export function startRound(store) {
   game.result = '';
   game.flash = 0;
   game.waitNext = 0;
+  game.pickLevel = game.level;
   loadSentence();
+}
+
+export function applySavedProgress(store) {
+  if (!store) return;
+  const idle = game.slot.length === 0 && game.chips.length > 0 && game.index === 0 && game.finished === 0;
+  game.tag = normalizeCat(store.dim, store.tag);
+  game.dim = game.tag ? 'cat' : 'all';
+  game.level = normalizeLevel(store.level);
+  if (game.state === 'pick') {
+    game.pickLevel = game.level;
+    return;
+  }
+  if (idle || game.state !== 'play') startRound(store);
+}
+
+export function openPick() {
+  if (game.state === 'over') return;
+  game.state = 'pick';
+  game.pickLevel = game.level || 1;
+}
+
+export function closePick() {
+  if (game.state !== 'pick') return;
+  if (normalizeLevel(game.pickLevel) !== game.level) {
+    applyFilter(game.tag, game.pickLevel);
+    return;
+  }
+  game.state = 'play';
+}
+
+export function chooseLevel(level) {
+  game.pickLevel = normalizeLevel(level);
+}
+
+export function chooseCat(cat) {
+  applyFilter(cat === 'all' ? '' : cat, game.pickLevel);
+}
+
+function applyFilter(cat, level) {
+  game.tag = normalizeCat('cat', cat);
+  game.dim = game.tag ? 'cat' : 'all';
+  game.level = normalizeLevel(level == null ? game.pickLevel : level);
+  if (progressStore && typeof progressStore.setFilter === 'function') {
+    progressStore.setFilter(game.dim, game.tag, game.level);
+  }
+  startRound(progressStore);
 }
 
 function loadSentence() {
@@ -79,7 +161,6 @@ function loadSentence() {
   game.slot = [];
   game.result = '';
   game.waitNext = 0;
-  stopVoice();
 }
 
 export function placeChip(id) {
@@ -129,9 +210,14 @@ function judge() {
     game.score += Math.min(20, 10 + Math.max(0, game.combo - 1) * 2);
     game.finished += 1;
     game.flash = 0.45;
-    game.waitNext = sentenceWait(game.order[game.index]);
-    playCorrect(game.order[game.index]);
+    game.waitNext = 0.9;
+    playCorrect();
     if (progressStore && typeof progressStore.recordSentence === 'function') progressStore.recordSentence();
+    if (progressStore && typeof progressStore.setCursor === 'function') {
+      const pool = poolOf(game.tag, game.level);
+      const next = (progressStore.cursorOf(game.tag, game.level) + 1) % Math.max(1, pool.length);
+      progressStore.setCursor(game.tag, next, game.level);
+    }
   } else {
     game.result = 'bad';
     game.combo = 0;
@@ -142,7 +228,7 @@ function judge() {
 
 export function goNext(store) {
   if (game.state !== 'play') return;
-  if (game.index >= SENTENCES.length - 1) {
+  if (game.index >= game.order.length - 1) {
     endRound(store);
     return;
   }
@@ -181,10 +267,14 @@ export function hitRect(p, r) {
 }
 
 const SCENE_TONE = {
-  出行: '#e0b15a',
-  点餐: '#e08a62',
-  问路: '#6eb8b0',
-  购物: '#c9a0e0',
+  生活日常: '#e0b15a',
+  出行住宿: '#6eb8b0',
+  吃饭购物: '#e08a62',
+  学习校园: '#7ea0d6',
+  工作职场: '#c9a0e0',
+  健康安全: '#7eae7a',
+  专业行业: '#d2a15c',
+  兴趣社交: '#e09ab0',
 };
 
 const BOARD_WIDE = { chipH: 96, rowStep: 112, fontSize: 34, minW: 96, pad: 40, trayMin: 168, trayPad: 56 };
@@ -298,7 +388,7 @@ function buildBoard(ctx, app, reserveBottom, metrics, lists) {
   const box = app.box;
   const left = box.left + 8;
   const right = box.right - 8;
-  const slotTop = box.top + 276;
+  const slotTop = box.top + 318;
   const sourceSlot = lists ? lists.slot : game.slot;
   const sourceBank = lists ? lists.bank : game.chips;
   const slotItems = sourceSlot.length ? sourceSlot : [];
@@ -329,9 +419,6 @@ function buildBoard(ctx, app, reserveBottom, metrics, lists) {
   const bank = sourceBank.length
     ? placeRow(sourceBank, left + 16, right - 16, bankTop, ctx, app.font, metrics)
     : { hits: [], height: 0, rows: 0 };
-  const panelTop = bankTop - 40;
-  const minBankH = Math.max(metrics.chipH + 56, bank.height + 60);
-  const bankH = Math.max(minBankH, Math.min(playBottom - panelTop - 4, bankLimit - panelTop + 8));
   return {
     left: left,
     right: right,
@@ -341,17 +428,27 @@ function buildBoard(ctx, app, reserveBottom, metrics, lists) {
     slotGhosts: ghosts.hits,
     bankHits: bank.hits,
     bankTop: bankTop,
-    bankH: bankH,
     hintY: hintY,
     chipH: metrics.chipH,
     overflow: bank.hits.some(function (hit) { return hit.y + hit.h > bankLimit; }) || hintY + 18 > bankTop - 16,
   };
 }
 
+function withCatHit(app, layout) {
+  const box = app.box;
+  layout.catHit = {
+    x: layout.left,
+    y: box.top + 148,
+    w: layout.right - layout.left,
+    h: 88,
+  };
+  return layout;
+}
+
 function pickBoard(ctx, app, reserveBottom, lists) {
   const wide = buildBoard(ctx, app, reserveBottom, BOARD_WIDE, lists);
-  if (!wide.overflow) return wide;
-  return buildBoard(ctx, app, reserveBottom, BOARD_TIGHT, lists);
+  if (!wide.overflow) return withCatHit(app, wide);
+  return withCatHit(app, buildBoard(ctx, app, reserveBottom, BOARD_TIGHT, lists));
 }
 
 export function layoutBoard(ctx, app, reserveBottom, drag) {
@@ -456,7 +553,7 @@ export function drawPlay(ctx, app, layout, pressedId, hint) {
   const box = app.box;
   const band = app.centeredBand(box.top, box.top + 268);
   const sentence = currentSentence();
-  const toneColor = SCENE_TONE[sentence.scene] || '#e0b15a';
+  const toneColor = SCENE_TONE[sentence.cat] || '#e0b15a';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
@@ -482,51 +579,36 @@ export function drawPlay(ctx, app, layout, pressedId, hint) {
   drawPill(ctx, app, '最高 ' + app.store.best, pillX + pillW + gap, pillY, pillW, pillH, false);
   drawPill(ctx, app, '连对 ' + game.combo, pillX + (pillW + gap) * 2, pillY, pillW, pillH, false);
 
-  const dots = SENTENCES.length;
-  const dotGap = 34;
-  const dotsW = (dots - 1) * dotGap;
-  const dy = box.top + 156;
-  ctx.fillStyle = 'rgba(255,248,236,0.07)';
-  roundRect(ctx, band.cx - dotsW / 2 - 18, dy - 14, dotsW + 36, 28, 14);
-  ctx.fill();
-  let dx = band.cx - dotsW / 2;
-  for (let i = 0; i < dots; i++) {
-    if (i === game.index) {
-      ctx.beginPath();
-      ctx.arc(dx, dy, 14, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(224,177,90,0.28)';
-      ctx.fill();
-    }
-    ctx.beginPath();
-    ctx.arc(dx, dy, i === game.index ? 10 : 7, 0, Math.PI * 2);
-    ctx.fillStyle = i <= game.index ? toneColor : 'rgba(247,241,228,0.42)';
-    ctx.fill();
-    dx += dotGap;
-  }
+  if (layout.catHit) drawButton(ctx, app, filterLabel(), layout.catHit, pressedId === 'cat');
+
+  ctx.fillStyle = 'rgba(247,241,228,0.72)';
+  app.drawFittedText(ctx, '本轮 ' + (game.index + 1) + ' / ' + game.order.length, band.cx, box.top + 248, band.width, 28, {
+    fontSize: 24, minFontSize: 18, fontFamily: app.font, maxLines: 1,
+  });
 
   const cardX = layout.left;
   const cardW = layout.right - layout.left;
   ctx.fillStyle = 'rgba(255,248,236,0.07)';
-  roundRect(ctx, cardX, box.top + 178, cardW, 86, 22);
+  roundRect(ctx, cardX, box.top + 262, cardW, 48, 22);
   ctx.fill();
   ctx.fillStyle = toneColor;
-  roundRect(ctx, cardX, box.top + 178, 8, 86, 4);
+  roundRect(ctx, cardX, box.top + 262, 8, 48, 4);
   ctx.fill();
 
-  const tag = sentence.scene;
+  const tag = sentence.cat || '练习';
   ctx.font = '24px ' + app.font;
   const tagW = Math.max(84, Math.ceil(ctx.measureText(tag).width) + 32);
-  roundRect(ctx, cardX + 22, box.top + 190, tagW, 32, 16);
+  roundRect(ctx, cardX + 16, box.top + 270, tagW, 32, 16);
   ctx.fillStyle = toneColor;
   ctx.fill();
   ctx.fillStyle = '#1a2230';
-  app.drawFittedText(ctx, tag, cardX + 22 + tagW / 2, box.top + 206, tagW - 10, 26, {
+  app.drawFittedText(ctx, tag, cardX + 16 + tagW / 2, box.top + 286, tagW - 10, 26, {
     fontSize: 24, minFontSize: 18, fontFamily: app.font, maxLines: 1,
   });
 
   ctx.fillStyle = '#f7f1e4';
-  app.drawFittedText(ctx, sentence.zh, cardX + cardW / 2 + 8, box.top + 238, cardW - 36, 40, {
-    fontSize: 32, minFontSize: 24, fontFamily: app.font, maxLines: 1,
+  app.drawFittedText(ctx, sentence.zh, cardX + cardW / 2 + 36, box.top + 286, cardW - tagW - 56, 36, {
+    fontSize: 28, minFontSize: 20, fontFamily: app.font, maxLines: 1,
   });
 
   ctx.fillStyle = '#f3e6cc';
@@ -562,16 +644,6 @@ export function drawPlay(ctx, app, layout, pressedId, hint) {
     fontSize: 28, minFontSize: 22, fontFamily: app.font, maxLines: 1,
   });
 
-  ctx.fillStyle = 'rgba(8,12,18,0.42)';
-  roundRect(ctx, layout.left, layout.bankTop - 44, layout.right - layout.left, layout.bankH, 28);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(224,177,90,0.28)';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-  ctx.fillStyle = 'rgba(247,241,228,0.72)';
-  app.drawFittedText(ctx, '待选词块', band.cx, layout.bankTop - 20, band.width, 28, {
-    fontSize: 24, minFontSize: 20, fontFamily: app.font, maxLines: 1,
-  });
   layout.bankHits.forEach(function (hit) { drawChip(ctx, app, hit, 'bank', pressedId === 'b' + hit.id); });
 
   if (layout.drag && layout.drag.moved && layout.drag.chip) {
@@ -639,6 +711,75 @@ export function drawButton(ctx, app, label, rect, pressed) {
   ctx.fillStyle = '#1a2230';
   app.drawFittedText(ctx, label, rect.x + rect.w / 2, rect.y + rect.h / 2, rect.w - 24, rect.h - 16, {
     fontSize: 34, minFontSize: 26, fontFamily: app.font, maxLines: 1,
+  });
+}
+
+export function layoutPick(app, reserveBottom) {
+  const box = app.box;
+  const left = box.left + 8;
+  const right = box.right - 8;
+  const width = right - left;
+  const levelCols = Math.floor((width - 18) / 4) >= 88 ? 4 : 2;
+  const levelW = Math.max(88, Math.floor((width - (levelCols - 1) * 6) / levelCols));
+  const levelRows = Math.ceil(LEVELS.length / levelCols);
+  const levels = LEVELS.map(function (level, i) {
+    const col = i % levelCols;
+    const row = Math.floor(i / levelCols);
+    const rowW = Math.min(levelCols, LEVELS.length - row * levelCols) * levelW + (Math.min(levelCols, LEVELS.length - row * levelCols) - 1) * 6;
+    const rowLeft = left + Math.max(0, (width - rowW) / 2);
+    return { id: level.id, text: level.name, x: rowLeft + col * (levelW + 6), y: box.top + 108 + row * 96, w: levelW, h: 88 };
+  });
+  const catTop = box.top + 108 + levelRows * 96 + 8;
+  const catCols = Math.floor((width - 18) / 3) >= 88 ? 3 : 2;
+  const catW = Math.max(88, Math.floor((width - (catCols - 1) * 6) / catCols));
+  const cats = CATS.map(function (cat, i) {
+    const col = i % catCols;
+    const row = Math.floor(i / catCols);
+    const rowW = Math.min(catCols, CATS.length - row * catCols) * catW + (Math.min(catCols, CATS.length - row * catCols) - 1) * 6;
+    const rowLeft = left + Math.max(0, (width - rowW) / 2);
+    return { id: cat.id, text: cat.name, x: rowLeft + col * (catW + 6), y: catTop + row * 96, w: catW, h: 88 };
+  });
+  const navY = box.bottom - (reserveBottom || 40) - 100;
+  const backW = Math.min(280, width);
+  return {
+    levels: levels,
+    cats: cats,
+    back: { x: left + (width - backW) / 2, y: navY, w: backW, h: 88 },
+  };
+}
+
+export function drawPick(ctx, app, layout, pressedId) {
+  const box = app.box;
+  const band = app.centeredBand(box.top, box.top + 110);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#f7f1e4';
+  app.drawFittedText(ctx, '选择难度和分类', band.cx, box.top + 32, band.width, 44, {
+    fontSize: 40, minFontSize: 28, fontFamily: app.font, maxLines: 1,
+  });
+  ctx.fillStyle = 'rgba(247,241,228,0.72)';
+  app.drawFittedText(ctx, '先选难度，再选分类。初级是小学句子', band.cx, box.top + 76, band.width, 28, {
+    fontSize: 24, minFontSize: 18, fontFamily: app.font, maxLines: 1,
+  });
+  layout.levels.forEach(function (hit) {
+    const on = game.pickLevel === hit.id;
+    drawPickChip(ctx, app, hit, on, pressedId === 'level:' + hit.id);
+  });
+  layout.cats.forEach(function (hit) {
+    const on = hit.id === 'all' ? !game.tag : game.tag === hit.id;
+    drawPickChip(ctx, app, hit, on, pressedId === 'pick:' + hit.id);
+  });
+  drawButton(ctx, app, '返回练习', layout.back, pressedId === 'back');
+}
+
+function drawPickChip(ctx, app, hit, on, pressed) {
+  const y = hit.y + (pressed ? 2 : 0);
+  ctx.fillStyle = on ? '#e0b15a' : '#f4e4c4';
+  roundRect(ctx, hit.x, y, hit.w, hit.h - 4, 22);
+  ctx.fill();
+  ctx.fillStyle = '#1a2230';
+  app.drawFittedText(ctx, hit.text, hit.x + hit.w / 2, y + (hit.h - 4) / 2, hit.w - 16, hit.h - 18, {
+    fontSize: 28, minFontSize: 20, fontFamily: app.font, maxLines: 1,
   });
 }
 

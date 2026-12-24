@@ -9,6 +9,7 @@
 // 通过全局 dy 使用已接入的能力（接口见 .dy/dy.d.ts）；文字绘制在画布上，中文字体随包提供（fonts/）。
 
 import { createSentenceProgress } from './progress.js';
+import { applySavedProgress, bindStore } from './sentence.js';
 import { unlockAudio, pauseAudio, resumeAudio } from './audio.js';
 import { createLayerCache } from './layer-cache.js';
 import { pointerToCanvasUV } from './pointer-coordinates.js';
@@ -98,7 +99,11 @@ function layoutBox(resolved = regions, scene = wanted) {
 }
 
 // ---------------- 共享状态（Feed 和详情页共用） ----------------
-const store = createSentenceProgress(invalidate);
+const store = createSentenceProgress(function () {
+  applySavedProgress(store);
+  invalidate();
+});
+bindStore(store);
 
 let lastVibrateAt = 0;
 

@@ -1,6 +1,7 @@
 import {
   game, startRound, placeChip, removeChip, tick, drawBackground, drawPlay, drawOver,
-  drawButton, layoutBoard, findHit, hitRect,
+  drawButton, layoutBoard, layoutPick, drawPick, findHit, hitRect, openPick, closePick, chooseLevel,
+  chooseCat, bindStore,
 } from '../sentence.js';
 
 const TAP_SLOP = 22;
@@ -52,7 +53,8 @@ export function createScene() {
       press = null;
       cachedBox = null;
       cached = null;
-      if (game.state !== 'play' && game.state !== 'over') startRound(app.store);
+      bindStore(app.store);
+      if (game.chips.length + game.slot.length === 0 && game.state !== 'pick') startRound(app.store);
     },
     unmount() {
       press = null;
@@ -76,11 +78,20 @@ export function createScene() {
           let hit = null;
           if (hitRect(p, ui.entry)) hit = 'entry';
           else if (game.state === 'over' && hitRect(p, ui.retry)) hit = 'retry';
-          else if (app.isPointInteractive(p) && lastLayout) {
-            const slot = findHit(p, lastLayout.slotHits);
-            const bank = findHit(p, lastLayout.bankHits);
-            if (slot) hit = 'slot:' + slot.id;
-            else if (bank) hit = 'bank:' + bank.id;
+          else if (game.state === 'pick' && lastLayout && app.isPointInteractive(p)) {
+            const level = lastLayout.levels.find(function (item) { return hitRect(p, item); });
+            const cat = lastLayout.cats.find(function (item) { return hitRect(p, item); });
+            if (level) hit = 'level:' + level.id;
+            else if (cat) hit = 'pick:' + cat.id;
+            else if (hitRect(p, lastLayout.back)) hit = 'back';
+          } else if (app.isPointInteractive(p) && lastLayout) {
+            if (hitRect(p, lastLayout.catHit)) hit = 'cat';
+            else {
+              const slot = findHit(p, lastLayout.slotHits);
+              const bank = findHit(p, lastLayout.bankHits);
+              if (slot) hit = 'slot:' + slot.id;
+              else if (bank) hit = 'bank:' + bank.id;
+            }
           }
           if (hit) {
             press = { id: e.pointerId, x: e.clientX, y: e.clientY, time: e.timeStamp, moved: false, hit: hit };
@@ -97,6 +108,24 @@ export function createScene() {
         else if (press.hit === 'retry' && hitRect(p, ui.retry)) {
           startRound(app.store);
           app.vibrate();
+        } else if (press.hit === 'cat' && lastLayout && hitRect(p, lastLayout.catHit)) {
+          openPick();
+          app.vibrate();
+        } else if (press.hit === 'back' && lastLayout && hitRect(p, lastLayout.back)) {
+          closePick();
+          app.vibrate();
+        } else if (press.hit.indexOf('level:') === 0 && lastLayout) {
+          const level = lastLayout.levels.find(function (item) { return String(item.id) === press.hit.slice(6) && hitRect(p, item); });
+          if (level) {
+            chooseLevel(level.id);
+            app.vibrate();
+          }
+        } else if (press.hit.indexOf('pick:') === 0 && lastLayout) {
+          const cat = lastLayout.cats.find(function (item) { return item.id === press.hit.slice(5) && hitRect(p, item); });
+          if (cat) {
+            chooseCat(cat.id);
+            app.vibrate();
+          }
         } else if (press.hit.indexOf('bank:') === 0 && lastLayout) {
           const id = Number(press.hit.slice(5));
           if (findHit(p, lastLayout.bankHits)) {
@@ -127,10 +156,13 @@ export function createScene() {
       if (game.state === 'over') {
         lastLayout = null;
         drawOver(ctx, app, ui.retry, press?.hit === 'retry' && !press.moved);
+      } else if (game.state === 'pick') {
+        lastLayout = layoutPick(app, ui.entry ? 168 : 40);
+        drawPick(ctx, app, lastLayout, press && !press.moved ? press.hit : '');
       } else {
         lastLayout = layoutBoard(ctx, app, ui.entry ? 168 : 40);
         const pressedId = press && !press.moved
-          ? (press.hit.indexOf('slot:') === 0 ? 's' + press.hit.slice(5) : press.hit.indexOf('bank:') === 0 ? 'b' + press.hit.slice(5) : '')
+          ? (press.hit === 'cat' ? 'cat' : press.hit.indexOf('slot:') === 0 ? 's' + press.hit.slice(5) : press.hit.indexOf('bank:') === 0 ? 'b' + press.hit.slice(5) : '')
           : '';
         drawPlay(ctx, app, lastLayout, pressedId, '点下方词块，按顺序组成句子');
       }

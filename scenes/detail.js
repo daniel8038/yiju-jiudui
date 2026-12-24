@@ -1,6 +1,7 @@
 import {
   game, startRound, placeChip, removeChip, insertChip, tick, drawBackground, drawPlay,
-  drawOver, layoutBoard, findHit, hitRect,
+  drawOver, layoutBoard, layoutPick, drawPick, findHit, hitRect, openPick, closePick,
+  chooseLevel, chooseCat, bindStore,
 } from '../sentence.js';
 
 export async function prepareScene() {}
@@ -38,6 +39,7 @@ export function createScene() {
       drag = null;
       cachedBox = null;
       retry = undefined;
+      bindStore(app.store);
       if (game.chips.length + game.slot.length === 0) startRound(app.store);
     },
     unmount() {
@@ -64,7 +66,15 @@ export function createScene() {
           drag = { id: e.pointerId, kind: 'retry' };
           return;
         }
+        if (game.state === 'pick' && lastLayout && app.isPointInteractive(p)) {
+          drag = { id: e.pointerId, kind: 'pick', x: e.clientX, y: e.clientY, moved: false, p: p };
+          return;
+        }
         if (!app.isPointInteractive(p) || !lastLayout || game.state !== 'play') return;
+        if (hitRect(p, lastLayout.catHit)) {
+          drag = { id: e.pointerId, kind: 'cat' };
+          return;
+        }
         const slot = findHit(p, lastLayout.slotHits);
         const bank = findHit(p, lastLayout.bankHits);
         const hit = slot || bank;
@@ -98,7 +108,17 @@ export function createScene() {
       if (type === 'pointerup' || type === 'pointercancel') {
         if (type === 'pointerup') {
           if (drag.kind === 'retry' && hitRect(p, btn)) startRound(app.store);
-          else if (drag.kind === 'bank') {
+          else if (drag.kind === 'cat') {
+            openPick();
+            app.vibrate();
+          } else if (drag.kind === 'pick' && lastLayout) {
+            const level = lastLayout.levels.find(function (item) { return hitRect(p, item); });
+            const cat = lastLayout.cats.find(function (item) { return hitRect(p, item); });
+            if (level) chooseLevel(level.id);
+            else if (cat) chooseCat(cat.id);
+            else if (hitRect(p, lastLayout.back)) closePick();
+            app.vibrate();
+          } else if (drag.kind === 'bank') {
             if (!drag.moved) placeChip(drag.chipId);
             else if (drag.overSlot) insertChip(drag.chipId, drag.insertAt);
             else placeChip(drag.chipId);
@@ -124,6 +144,9 @@ export function createScene() {
       if (game.state === 'over') {
         lastLayout = null;
         drawOver(ctx, app, btn, drag?.kind === 'retry');
+      } else if (game.state === 'pick') {
+        lastLayout = layoutPick(app, 48);
+        drawPick(ctx, app, lastLayout, '');
       } else {
         lastLayout = layoutBoard(ctx, app, 48, drag && drag.moved ? drag : null);
         if (drag && lastLayout.drag) {
