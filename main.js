@@ -4,17 +4,14 @@
 //   - Feed 首屏上报后预加载详情分包，切到详情才读取关卡并挂载
 //   - 生命周期只用 dy.onLifecycleChange：注册时同步拿到当前场景，之后切页、切后台、回前台都走它；还没收到场景（null）时按 Feed 处理
 //   - 布局统一走 dy.watchSafeArea()：同步拿到初值并在安全区/避让区变化时重排；没有快照时用对称保守留边
-//   - 同步初始化时先拿 dy.deferFeedReady() 的 ready，首个场景画出来、点按接好后调用它，标记 SDK 首屏就绪
+//   - 同步初始化时先拿 dy.deferFeedReady() 的 ready，加载页画出来、点按接好后调用它，标记 SDK 首屏就绪。题库和单词读音随后继续加载
 //   - Feed 自绘入口由场景负责；此处只向宿主发出进入详情请求。
 // 通过全局 dy 使用已接入的能力（接口见 .dy/dy.d.ts）；文字绘制在画布上，中文字体随包提供（fonts/）。
 
 import { createSentenceProgress } from './progress.js';
-import { applySavedProgress, bindStore } from './sentence.js';
-import { unlockAudio, pauseAudio, resumeAudio } from './audio.js';
 import { createLayerCache } from './layer-cache.js';
 import { pointerToCanvasUV } from './pointer-coordinates.js';
 import { centeredBand, drawFittedText, isPointInteractive, placeCenteredHitbox, resolveSafeRegions, safeBox } from './safe-layout.js';
-import { createScene as createFeedScene } from './scenes/feed.js';
 
 const ready = dy.deferFeedReady();
 const requestDetail = () => dy.enterDetail();
@@ -122,11 +119,14 @@ function layoutBox(resolved = regions, scene = wanted) {
 }
 
 // ---------------- 共享状态（Feed 和详情页共用） ----------------
+let gameApi = null;
+let unlockAudio = function () {};
+let pauseAudio = function () {};
+let resumeAudio = function () {};
 const store = createSentenceProgress(function () {
-  applySavedProgress(store);
+  if (gameApi) gameApi.applySavedProgress(store);
   invalidate();
 });
-bindStore(store);
 
 let lastVibrateAt = 0;
 
@@ -188,7 +188,7 @@ function loadDetailModule() {
   return import('./scenes/detail.js');
 }
 
-const loaded = { feed: createFeedScene };
+const loaded = {};
 let active = null;
 let activeName = '';
 let switching = null;
@@ -210,6 +210,10 @@ function prefetchDetailIfFeed() {
 
 function render() {
   if (paused) return;
+  if (!bootDone) {
+    drawLoading();
+    return;
+  }
   if (active) {
     active.render(ctx);
   } else {
@@ -228,15 +232,21 @@ function render() {
   ctx.fillText(loadFailed ? '详情加载失败，点此重试' : '正在加载详情…', (box.left + box.right) / 2, box.bottom - MIN_HIT / 2);
 }
 
-// 首个场景画出来、点按接好、有地方放按钮时调用 ready，只调一次
+// 加载页画出来、点按接好后调用 ready，只调一次。玩法页随后再挂上。
 function markReady() {
-  if (readyCalled || paused || !active || activeName !== wanted || !box) return;
+  if (readyCalled || paused || bootDone) return;
   readyCalled = true;
   ready();
   setTimeout(function () {
+    prefetchDetailIfFeed();
+  }, 0);
+}
+
+function markPlayReady() {
+  if (paused || !bootDone || !active || activeName !== wanted || !box) return;
+  setTimeout(function () {
     void store.start();
     prefetchDetailIfFeed();
-    loadFont().catch(function (err) { console.warn('[font] 中文字体加载失败', err); });
   }, 0);
 }
 
@@ -253,14 +263,14 @@ function switchScene(name) {
     regions = computeRegions(wanted);
     box = layoutBox(regions, wanted);
   }
-  if (switching || name === activeName || loadFailed) return;
+  if (!bootDone || switching || name === activeName || loadFailed) return;
   if (loaded[name]) {
     if (active) active.unmount();
     active = loaded[name]();
     activeName = name;
     active.mount(app);
     render();
-    markReady();
+    markPlayReady();
     invalidate();
     return;
   }
@@ -304,9 +314,12 @@ function relayout(sizeChanged) {
   if (!sizeChanged && !snapshotChanged && sameBox) return;
   box = nextBox;
   if (active && typeof active.onLayout === 'function') active.onLayout(sizeChanged);
-  if (active) {
+  if (!bootDone) {
     render();
     markReady();
+  } else if (active) {
+    render();
+    markPlayReady();
   }
 }
 
@@ -323,12 +336,16 @@ let enteringDetail = false;
     const point = pointerToDesign(e);
     if (paused || !point) return;
     if (type === 'pointerdown') unlockAudio();
-    if (loadFailed && wanted === 'detail' && box && type === 'pointerup' &&
+    if (!bootDone && bootFailed && type === 'pointerup') {
+      bootFailed = false;
+      void startBoot();
+      invalidate();
+    } else if (loadFailed && wanted === 'detail' && box && type === 'pointerup' &&
         point.x >= box.left && point.x <= box.right && point.y >= box.bottom - MIN_HIT && point.y <= box.bottom) {
       loadFailed = false;
       switchScene(wanted);
       invalidate();
-    } else if (active && activeName === wanted) {
+    } else if (bootDone && active && activeName === wanted) {
       const action = active.onPointer(type, point, e);
       if (activeName === 'feed' && action === 'enter-detail' && requestDetail && !enteringDetail) {
         enteringDetail = true;
@@ -358,9 +375,11 @@ function frame(now) {
   const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
   last = now;
   // update 返回 false 时场景已静止，等下一次输入或状态变化再画。
-  const animating = active?.update && active.update(dt) !== false;
+  const loadingAnim = stepLoading(dt);
+  const animating = loadingAnim || (active?.update && active.update(dt) !== false);
   render();
-  markReady();
+  if (!bootDone) markReady();
+  else markPlayReady();
   if (animating && frameId === null) frameId = requestAnimationFrame(frame);
 }
 
@@ -375,6 +394,158 @@ async function loadFont() {
   if (family) {
     font = JSON.stringify(family) + ', sans-serif';
     invalidate();
+  }
+}
+
+let bootDone = false;
+let bootFailed = false;
+let bootRunning = false;
+let loadTarget = 0.04;
+let loadShown = 0;
+let holdDone = 0;
+const frogImg = new Image();
+const lilyImg = new Image();
+frogImg.src = 'assets/frog.png';
+lilyImg.src = 'assets/lily.png';
+
+function roundRect(c, x, y, w, h, r) {
+  const rr = Math.min(r, w / 2, h / 2);
+  c.beginPath();
+  c.moveTo(x + rr, y);
+  c.arcTo(x + w, y, x + w, y + h, rr);
+  c.arcTo(x + w, y + h, x, y + h, rr);
+  c.arcTo(x, y + h, x, y, rr);
+  c.arcTo(x, y, x + w, y, rr);
+  c.closePath();
+}
+
+function setLoad(value) {
+  loadTarget = Math.max(loadTarget, Math.min(1, value));
+}
+
+function stepLoading(dt) {
+  if (bootDone && loadShown >= 1 && holdDone <= 0) return false;
+  const ease = bootFailed ? 0 : 1 - Math.pow(0.0008, dt);
+  loadShown += (loadTarget - loadShown) * Math.min(1, ease);
+  if (loadTarget >= 1 && loadShown > 0.992) loadShown = 1;
+  if (loadShown >= 1) holdDone = Math.max(0, holdDone - dt);
+  return !bootDone || loadShown < 1 || holdDone > 0;
+}
+
+function drawLoading() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#246864';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  app.applyDesignTransform(ctx);
+  const area = box || { left: 56, top: 240, right: 600, bottom: 1280 };
+  const cx = (area.left + area.right) / 2;
+  const midY = (area.top + area.bottom) / 2;
+  ctx.fillStyle = '#f4e4c4';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '54px ' + font;
+  ctx.fillText(TITLE, cx, midY - 210);
+  if (bootFailed) {
+    ctx.font = '28px ' + font;
+    ctx.fillStyle = '#d7efe6';
+    ctx.fillText('加载失败，点一下重试', cx, midY - 150);
+  }
+
+  const barW = Math.min(420, area.right - area.left - 28);
+  const barX = cx - barW / 2;
+  const barY = midY + 36;
+  const barH = 40;
+  if (lilyImg.complete && lilyImg.naturalWidth) {
+    ctx.drawImage(lilyImg, barX - 18, barY + 34, 132, 86);
+    ctx.drawImage(lilyImg, barX + barW - 114, barY + 34, 132, 86);
+  }
+  ctx.fillStyle = '#143f3d';
+  roundRect(ctx, barX - 12, barY - 12, barW + 24, barH + 24, 32);
+  ctx.fill();
+  ctx.fillStyle = '#f7edd4';
+  roundRect(ctx, barX, barY, barW, barH, 20);
+  ctx.fill();
+  const fillW = barW * loadShown;
+  if (fillW > 1) {
+    const shownW = Math.max(18, Math.min(barW, fillW));
+    ctx.fillStyle = '#e8b44a';
+    roundRect(ctx, barX, barY, shownW, barH, 20);
+    ctx.fill();
+    if (shownW > 36) {
+      ctx.fillStyle = 'rgba(255, 248, 226, 0.55)';
+      roundRect(ctx, barX + 10, barY + 7, shownW - 20, 9, 4);
+      ctx.fill();
+    }
+  }
+  ctx.strokeStyle = '#fff8ea';
+  ctx.lineWidth = 3;
+  roundRect(ctx, barX, barY, barW, barH, 20);
+  ctx.stroke();
+
+  const frogW = 118;
+  const frogH = 100;
+  const inset = 46;
+  const frogCX = barX + inset + (barW - inset * 2) * loadShown;
+  const frogX = frogCX - frogW / 2;
+  const frogY = barY - frogH + 34;
+  if (frogImg.complete && frogImg.naturalWidth) {
+    ctx.drawImage(frogImg, frogX, frogY, frogW, frogH);
+  }
+  const pct = Math.round(loadShown * 100);
+  ctx.fillStyle = '#f4e4c4';
+  ctx.font = '46px ' + font;
+  ctx.fillText(pct + '%', cx, barY + 132);
+}
+
+function loadOneImage(img) {
+  if (img.complete && img.naturalWidth) return Promise.resolve();
+  return new Promise(function (resolve, reject) {
+    img.onload = function () { resolve(); };
+    img.onerror = function () { reject(new Error('图片加载失败')); };
+  });
+}
+
+async function startBoot() {
+  if (bootRunning || bootDone) return;
+  bootRunning = true;
+  bootFailed = false;
+  loadTarget = Math.max(loadTarget, 0.06);
+  invalidate();
+  try {
+    await Promise.all([loadOneImage(frogImg), loadOneImage(lilyImg)]);
+    setLoad(0.16);
+    const bank = await import('./scenes/bank-pack.js');
+    setLoad(0.62);
+    const sentence = await import('./sentence.js');
+    sentence.installBank(bank.SENTENCES);
+    sentence.bindStore(store);
+    sentence.applySavedProgress(store);
+    gameApi = sentence;
+    setLoad(0.72);
+    const audio = await import('./audio.js');
+    unlockAudio = audio.unlockAudio;
+    pauseAudio = audio.pauseAudio;
+    resumeAudio = audio.resumeAudio;
+    await import('./scenes/voice-pack.js');
+    setLoad(0.9);
+    await loadFont().catch(function (err) { console.warn('[font] 中文字体加载失败', err); });
+    const feed = await import('./scenes/feed.js');
+    loaded.feed = feed.createScene;
+    setLoad(1);
+    holdDone = 0.45;
+    while (loadShown < 1 || holdDone > 0) {
+      stepLoading(0.032);
+      await new Promise(function (resolve) { setTimeout(resolve, 32); });
+    }
+    bootDone = true;
+    switchScene(wanted);
+    invalidate();
+  } catch (err) {
+    console.warn('[boot] 加载失败', err);
+    bootFailed = true;
+    invalidate();
+  } finally {
+    bootRunning = false;
   }
 }
 
@@ -399,7 +570,11 @@ dy.onLifecycleChange(function (state) {
   }
   resumeAudio();
   if (state.type === 'show') void store.start();
-  switchScene(state.scene ?? 'feed');
-  if (readyCalled && state.type === 'show') setTimeout(prefetchDetailIfFeed, 0);
+  wanted = state.scene ?? 'feed';
+  if (bootDone) switchScene(wanted);
+  if (readyCalled && bootDone && state.type === 'show') setTimeout(prefetchDetailIfFeed, 0);
   invalidate();
 });
+
+void startBoot();
+invalidate();

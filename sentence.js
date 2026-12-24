@@ -1,8 +1,13 @@
 // 遣词造句学英语：Feed 与详情页共用题库、判定、进度和画法。这里不接输入。
 
 import { playTap, playBad, playCorrect, playWord, playSentence, prepareSpeak, stopSpeech } from './audio.js';
-import { SENTENCES } from './bank.js';
 import { CATS, LEVELS, catName, levelName, normalizeCat, normalizeLevel, sentenceMatches } from './categories.js';
+
+let SENTENCES = [];
+
+export function installBank(list) {
+  SENTENCES = Array.isArray(list) ? list : [];
+}
 
 export { SENTENCES };
 
@@ -59,7 +64,7 @@ function shuffle(list, seed) {
 }
 
 export function currentSentence() {
-  return SENTENCES[game.order[game.index]] || SENTENCES[0];
+  return SENTENCES[game.order[game.index]] || SENTENCES[0] || { id: 0, zh: '', en: '', cat: 'life', level: 1 };
 }
 
 export function filterLabel() {
@@ -1008,4 +1013,3 @@ export function findHit(p, hits) {
   return null;
 }
 
-startRound({ plays: 0, recordRound: function () {}, recordSentence: function () {}, recordBest: function () {} });

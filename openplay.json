@@ -1,4 +1,8 @@
 {
   "detailEntry": "scenes/detail.js",
-  "customDetailEntryButton": true
+  "customDetailEntryButton": true,
+  "subPackages": [
+    { "name": "bank", "entry": "scenes/bank-pack.js" },
+    { "name": "voice", "entry": "scenes/voice-pack.js" }
+  ]
 }
